@@ -284,6 +284,33 @@ class TestAzureK3sHelmValues(unittest.TestCase):
                 self.assertEqual(spec["imagePullSecrets"], [{"name": "ghcr-k8s-cred"}])
         self.assertEqual(deployment_count, 8)
 
+    def test_keycloak_realm_includes_ingress_host_and_sslip_override(self):
+        """Verifies Keycloak realm ConfigMap dynamically registers ingress.host redirect URIs and web origins."""
+        import json
+
+        chart_dir = HELM_ROOT / "swiftdrop"
+        base_values = chart_dir / "values.yaml"
+        proc = subprocess.run(
+            [
+                "helm", "template", "swiftdrop", str(chart_dir),
+                "-f", str(base_values),
+                "-f", str(self.swiftdrop_values_file),
+                "--set", "ingress.host=20.1.2.3.sslip.io",
+                "--set", "ingress.subdomains.enabled=false",
+                "-s", "templates/configmaps.yaml",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        docs = [d for d in yaml.safe_load_all(proc.stdout) if d is not None]
+        realm_cm = next(d for d in docs if d.get("metadata", {}).get("name") == "swiftdrop-keycloak-realm")
+        realm = json.loads(realm_cm["data"]["realm-swiftdrop.json"])
+        fe_client = next(c for c in realm["clients"] if c["clientId"] == "swiftdrop-frontend")
+
+        self.assertIn("https://20.1.2.3.sslip.io/auth/callback", fe_client["redirectUris"])
+        self.assertIn("https://20.1.2.3.sslip.io", fe_client["webOrigins"])
+        self.assertIn("https://20.1.2.3.sslip.io/*", fe_client["attributes"]["post.logout.redirect.uris"])
 
 
 if __name__ == "__main__":

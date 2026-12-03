@@ -166,7 +166,39 @@ metadata:
     {{- include "swiftdrop.componentLabels" (dict "context" . "component" "keycloak") | nindent 4 }}
 data:
   realm-swiftdrop.json: |-
-{{ .Files.Get "files/realm-swiftdrop.json" | indent 4 }}
+{{- $realm := .Files.Get "files/realm-swiftdrop.json" | fromJson }}
+{{- if and .Values.ingress.enabled .Values.ingress.host }}
+  {{- $scheme := ternary "https" "http" .Values.ingress.tls.enabled }}
+  {{- $extraOrigins := list (printf "%s://%s" $scheme .Values.ingress.host) }}
+  {{- if and .Values.ingress.subdomains.enabled .Values.ingress.subdomains.app }}
+    {{- $extraOrigins = append $extraOrigins (printf "%s://%s" $scheme .Values.ingress.subdomains.app) }}
+  {{- end }}
+  {{- range $client := $realm.clients }}
+    {{- if eq $client.clientId "swiftdrop-frontend" }}
+      {{- $redirects := $client.redirectUris | default (list) }}
+      {{- $origins := $client.webOrigins | default (list) }}
+      {{- $attrs := $client.attributes | default (dict) }}
+      {{- $postLogout := index $attrs "post.logout.redirect.uris" | default "" }}
+      {{- range $orig := $extraOrigins }}
+        {{- $cb := printf "%s/auth/callback" $orig }}
+        {{- if not (has $cb $redirects) }}
+          {{- $redirects = append $redirects $cb }}
+        {{- end }}
+        {{- if not (has $orig $origins) }}
+          {{- $origins = append $origins $orig }}
+        {{- end }}
+        {{- if not (contains $orig $postLogout) }}
+          {{- $postLogout = printf "%s##%s/*##%s/##%s" $postLogout $orig $orig $orig }}
+        {{- end }}
+      {{- end }}
+      {{- $_ := set $client "redirectUris" $redirects }}
+      {{- $_ := set $client "webOrigins" $origins }}
+      {{- $_ := set $attrs "post.logout.redirect.uris" $postLogout }}
+      {{- $_ := set $client "attributes" $attrs }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $realm | toPrettyJson | nindent 4 }}
 {{- end }}
 
 {{- if .Values.aiAssistant.enabled }}

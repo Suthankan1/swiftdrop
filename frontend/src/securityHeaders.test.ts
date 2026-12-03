@@ -12,5 +12,6 @@ describe('production Nginx security headers', () => {
     expect(csp).toContain("script-src 'self'")
     expect(csp).toContain("img-src 'self' data: blob:")
     expect(csp).toContain("frame-ancestors 'none'")
+    expect(csp).toContain("https://*.sslip.io")
   })
 })
