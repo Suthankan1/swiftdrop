@@ -12,32 +12,42 @@ export function getAppOrigin(): string {
   return 'http://localhost:5173'
 }
 
-export function getApiGatewayUrl(): string {
-  const url = import.meta.env.VITE_API_GATEWAY_URL
-  if (url && typeof url === 'string' && url.trim().length > 0) {
-    return url.trim().replace(/\/$/, '')
+function isLocalHostname(hostname: string): boolean {
+  return hostname === '' || hostname === 'localhost' || hostname === '127.0.0.1'
+}
+
+export function resolveServiceUrl(
+  configuredUrl: string | undefined,
+  localhostFallback: string,
+  envVarName: string,
+  isProd: boolean = import.meta.env.PROD,
+): string {
+  if (configuredUrl && typeof configuredUrl === 'string' && configuredUrl.trim().length > 0) {
+    return configuredUrl.trim().replace(/\/$/, '')
   }
-  if (import.meta.env.PROD && typeof window !== 'undefined') {
+  if (isProd && typeof window !== 'undefined') {
+    const { origin, hostname } = window.location ?? {}
+    if (origin && !isLocalHostname(hostname ?? '')) {
+      return origin.replace(/\/$/, '')
+    }
     console.warn(
-      '[SwiftDrop Configuration Warning] VITE_API_GATEWAY_URL is not defined in this environment. ' +
-      'Falling back to default http://localhost:8080. Check your hosting provider settings.'
+      `[SwiftDrop Configuration Warning] ${envVarName} is not defined in this environment. ` +
+      `Falling back to default ${localhostFallback}. Check your hosting provider settings.`
     )
   }
-  return 'http://localhost:8080'
+  return localhostFallback
+}
+
+export function getApiGatewayUrl(): string {
+  return resolveServiceUrl(import.meta.env.VITE_API_GATEWAY_URL, 'http://localhost:8080', 'VITE_API_GATEWAY_URL')
 }
 
 export function getKeycloakUrl(): string {
-  const url = import.meta.env.VITE_KEYCLOAK_URL || import.meta.env.VITE_KEYCLOAK_ORIGIN
-  if (url && typeof url === 'string' && url.trim().length > 0) {
-    return url.trim().replace(/\/$/, '')
-  }
-  if (import.meta.env.PROD && typeof window !== 'undefined') {
-    console.warn(
-      '[SwiftDrop Configuration Warning] VITE_KEYCLOAK_URL is not defined in this environment. ' +
-      'Falling back to default http://localhost:8090. Check your hosting provider settings.'
-    )
-  }
-  return 'http://localhost:8090'
+  return resolveServiceUrl(
+    import.meta.env.VITE_KEYCLOAK_URL || import.meta.env.VITE_KEYCLOAK_ORIGIN,
+    'http://localhost:8090',
+    'VITE_KEYCLOAK_URL',
+  )
 }
 
 export function getKeycloakRealm(): string {

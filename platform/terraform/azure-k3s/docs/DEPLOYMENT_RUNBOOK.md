@@ -123,64 +123,80 @@ kubectl create namespace swiftdrop-monitoring
 
 # 3. Inject application and infrastructure secrets across namespaces
 # (Zero secrets in Terraform state — injected directly into cluster)
+#
+# Automated Option (recommended — generates cryptographic secrets without shell history):
+#   ./scripts/create-azure-secrets.sh --tls-cert /path/to/fullchain.pem --tls-key /path/to/privkey.pem --with-monitoring
+#
+# Manual Equivalent (DB usernames MUST match init-scripts-configmap.yaml: *_app and keycloak):
 
 # a. Namespace: swiftdrop-data (Stateful PostgreSQL credentials)
 kubectl create secret generic accounts-db-credentials \
   --namespace swiftdrop-data \
-  --from-literal=POSTGRES_USER=accounts_user \
-  --from-literal=POSTGRES_PASSWORD='<accounts-db-password>'
+  --from-literal=POSTGRES_USER=accounts_app \
+  --from-literal=POSTGRES_PASSWORD='<accounts-db-password>' \
+  --from-literal=POSTGRES_DB=accounts_db
 
 kubectl create secret generic business-db-credentials \
   --namespace swiftdrop-data \
   --from-literal=POSTGRES_USER=postgres \
   --from-literal=POSTGRES_PASSWORD='<postgres-super-password>' \
+  --from-literal=POSTGRES_DB=postgres \
   --from-literal=PRICING_DB_PASSWORD='<pricing-db-password>' \
   --from-literal=DELIVERY_DB_PASSWORD='<delivery-db-password>' \
   --from-literal=COMMUNICATIONS_DB_PASSWORD='<communications-db-password>'
 
 kubectl create secret generic keycloak-db-credentials \
   --namespace swiftdrop-data \
-  --from-literal=POSTGRES_USER=keycloak_user \
-  --from-literal=POSTGRES_PASSWORD='<keycloak-db-password>'
+  --from-literal=POSTGRES_USER=keycloak \
+  --from-literal=POSTGRES_PASSWORD='<keycloak-db-password>' \
+  --from-literal=POSTGRES_DB=keycloak_db
 
 # b. Namespace: swiftdrop-messaging (MinIO private S3 root credentials)
 kubectl create secret generic swiftdrop-minio-secret \
   --namespace swiftdrop-messaging \
-  --from-literal=accesskey=swiftdrop-minio-admin \
+  --from-literal=accesskey=swiftdrop_storage_admin \
   --from-literal=secretkey='<minio-secret-key>'
 
-# c. Namespace: swiftdrop-apps (Service-level DB, S3, and TLS secrets)
+# c. Namespace: swiftdrop-apps (Service-level DB, S3, internal client, webhook, and TLS secrets)
 kubectl create secret generic accounts-db-secret \
   --namespace swiftdrop-apps \
-  --from-literal=username=accounts_user \
+  --from-literal=username=accounts_app \
   --from-literal=password='<accounts-db-password>'
 
 kubectl create secret generic pricing-db-secret \
   --namespace swiftdrop-apps \
-  --from-literal=username=pricing_user \
+  --from-literal=username=pricing_app \
   --from-literal=password='<pricing-db-password>'
 
 kubectl create secret generic delivery-db-secret \
   --namespace swiftdrop-apps \
-  --from-literal=username=delivery_user \
+  --from-literal=username=delivery_app \
   --from-literal=password='<delivery-db-password>'
 
 kubectl create secret generic communications-db-secret \
   --namespace swiftdrop-apps \
-  --from-literal=username=communications_user \
+  --from-literal=username=communications_app \
   --from-literal=password='<communications-db-password>'
 
 kubectl create secret generic swiftdrop-minio-secret \
   --namespace swiftdrop-apps \
-  --from-literal=accesskey=swiftdrop-minio-admin \
+  --from-literal=accesskey=swiftdrop_storage_admin \
   --from-literal=secretkey='<minio-secret-key>'
+
+kubectl create secret generic swiftdrop-internal-client-secret \
+  --namespace swiftdrop-apps \
+  --from-literal=delivery-client-secret='<delivery-client-secret>'
+
+kubectl create secret generic communications-webhook-key \
+  --namespace swiftdrop-apps \
+  --from-literal=encryption-key='<32-byte-hex-webhook-key>'
 
 kubectl create secret tls swiftdrop-tls-cert \
   --namespace swiftdrop-apps \
   --cert=/path/to/fullchain.pem \
   --key=/path/to/privkey.pem
 
-# d. Namespace: swiftdrop-identity (Keycloak bootstrap, DB, and TLS secrets)
+# d. Namespace: swiftdrop-identity (Keycloak bootstrap, DB, OIDC, SMTP, and TLS secrets)
 kubectl create secret generic keycloak-admin-secret \
   --namespace swiftdrop-identity \
   --from-literal=admin-username=admin \
@@ -188,8 +204,28 @@ kubectl create secret generic keycloak-admin-secret \
 
 kubectl create secret generic keycloak-db-secret \
   --namespace swiftdrop-identity \
-  --from-literal=username=keycloak_user \
+  --from-literal=username=keycloak \
   --from-literal=password='<keycloak-db-password>'
+
+kubectl create secret generic swiftdrop-internal-client-secret \
+  --namespace swiftdrop-identity \
+  --from-literal=delivery-client-secret='<delivery-client-secret>'
+
+kubectl create secret generic swiftdrop-google-oidc-secret \
+  --namespace swiftdrop-identity \
+  --from-literal=client-id='<google-client-id-or-placeholder>' \
+  --from-literal=client-secret='<google-client-secret-or-placeholder>'
+
+kubectl create secret generic swiftdrop-smtp-secret \
+  --namespace swiftdrop-identity \
+  --from-literal=host=mailpit.swiftdrop-messaging.svc.cluster.local \
+  --from-literal=port=1025 \
+  --from-literal=username='' \
+  --from-literal=password='' \
+  --from-literal=from=no-reply@swiftdrop.test \
+  --from-literal=auth=false \
+  --from-literal=ssl=false \
+  --from-literal=starttls=false
 
 kubectl create secret tls swiftdrop-tls-cert \
   --namespace swiftdrop-identity \
@@ -209,6 +245,17 @@ helm upgrade --install swiftdrop-messaging ../../kubernetes/helm/swiftdrop-messa
   --values ../../kubernetes/helm/environments/azure-k3s/messaging-values.yaml
 
 # 6. Deploy Application & Identity Services
+# For free wildcard DNS (sslip.io) same-origin demo without a custom domain, pass:
+#   DEMO_HOST="${PUBLIC_IP}.sslip.io"
+#   --set ingress.host="${DEMO_HOST}" \
+#   --set ingress.subdomains.enabled=false \
+#   --set apiGateway.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
+#   --set apiGateway.config.corsAllowedOrigin="https://${DEMO_HOST}" \
+#   --set accounts.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
+#   --set pricing.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
+#   --set delivery.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
+#   --set graphql.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
+#   --set keycloak.config.hostname="https://${DEMO_HOST}"
 helm upgrade --install swiftdrop ../../kubernetes/helm/swiftdrop \
   --namespace swiftdrop-apps \
   --values ../../kubernetes/helm/swiftdrop/values.yaml \

@@ -214,6 +214,35 @@ class TestAzureK3sPredeploymentHardening(unittest.TestCase):
         gw_sec = (REPO_ROOT / "services" / "api-gateway" / "src" / "main" / "java" / "com" / "swiftdrop" / "apigateway" / "security" / "SecurityConfig.java").read_text(encoding="utf-8")
         self.assertIn('allowedOrigin.split(",")', gw_sec)
 
+    def test_create_azure_secrets_script_complete_and_context_safe(self):
+        """Verifies create-azure-secrets.sh exists, is executable, blocks local k3d context, and covers all secrets."""
+        script = SCRIPTS_DIR / "create-azure-secrets.sh"
+        self.assertTrue(script.is_file())
+        self.assertTrue(os.access(script, os.X_OK))
+        content = script.read_text(encoding="utf-8")
+        self.assertIn("k3d-", content)
+        self.assertIn("swiftdrop-local", content)
+        for required_secret in [
+            "accounts-db-credentials",
+            "business-db-credentials",
+            "keycloak-db-credentials",
+            "swiftdrop-minio-secret",
+            "accounts-db-secret",
+            "pricing-db-secret",
+            "delivery-db-secret",
+            "communications-db-secret",
+            "swiftdrop-internal-client-secret",
+            "communications-webhook-key",
+            "keycloak-admin-secret",
+            "keycloak-db-secret",
+            "swiftdrop-google-oidc-secret",
+            "swiftdrop-smtp-secret",
+            "swiftdrop-tls-cert",
+        ]:
+            self.assertIn(required_secret, content)
+        for expected_user in ["accounts_app", "pricing_app", "delivery_app", "communications_app", "keycloak"]:
+            self.assertIn(expected_user, content)
+
 
 if __name__ == "__main__":
     unittest.main()
