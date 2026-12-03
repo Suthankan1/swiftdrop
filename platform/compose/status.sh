@@ -69,10 +69,6 @@ probe_http "Keycloak OIDC Discovery" "http://127.0.0.1:8090/realms/swiftdrop/.we
 probe_http "Mailpit Readyz Probe" "http://127.0.0.1:8025/api/v1/info" "200"
 probe_http "MinIO Live Probe" "http://127.0.0.1:9000/minio/health/live" "200"
 
-echo ""
-echo "------------------------------------------------------------------------------"
-echo " Logical Database & Infrastructure State"
-echo "------------------------------------------------------------------------------"
 # Resolve containers by Compose service so renamed or separately named stacks are inspected correctly.
 container_for() {
   local service="$1"
@@ -84,6 +80,36 @@ container_for() {
     echo "${service}"
   fi
 }
+
+probe_container_health() {
+  local name="$1"
+  local service="$2"
+  local container
+  container="$(container_for "$service")"
+  local state
+  state=$(docker inspect -f '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null || echo "missing:none")
+  if [ "$state" = "running:healthy" ] || [ "$state" = "running:none" ]; then
+    printf "  %-32s : [PASS] Container %s (%s)\n" "$name" "$state" "$container"
+  else
+    printf "  %-32s : [FAIL] Container %s (%s)\n" "$name" "$state" "$container"
+    FAILED_PROBES=$((FAILED_PROBES + 1))
+  fi
+}
+
+echo ""
+echo "------------------------------------------------------------------------------"
+echo " Internal Backend Microservices Health"
+echo "------------------------------------------------------------------------------"
+probe_container_health "Accounts Service" "accounts-service"
+probe_container_health "Pricing Service" "pricing-service"
+probe_container_health "Delivery Service" "delivery-service"
+probe_container_health "Communications Service" "communications-service"
+probe_container_health "GraphQL Query Service" "graphql-query-service"
+
+echo ""
+echo "------------------------------------------------------------------------------"
+echo " Logical Database & Infrastructure State"
+echo "------------------------------------------------------------------------------"
 
 probe_db() {
   local name="$1"

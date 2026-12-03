@@ -284,6 +284,26 @@ class TestComposeRuntimeSpec(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("WEBHOOK_ENCRYPTION_KEY", res.stderr)
 
+    def test_dependency_services_auto_restart_on_vm_resume(self):
+        """Long-running dependency containers must restart automatically on host/VM reboot or resume."""
+        deps_file = REPO_ROOT / "platform" / "dependencies" / "docker-compose.dependencies.yml"
+        deps_data = yaml.safe_load(deps_file.read_text(encoding="utf-8"))
+        services = deps_data.get("services", {})
+        for svc in ("kafka", "business-postgres", "minio"):
+            self.assertEqual(
+                services[svc].get("restart"),
+                "unless-stopped",
+                f"Dependency service {svc} must set restart: unless-stopped",
+            )
+        for init_svc in ("kafka-init", "minio-init"):
+            self.assertEqual(services[init_svc].get("restart"), "no")
+
+    def test_status_script_audits_core_backend_services(self):
+        """status.sh strict checks must catch unhealthy internal services, not just gateway/ports."""
+        status_text = (COMPOSE_DIR / "status.sh").read_text(encoding="utf-8")
+        for svc in ("accounts-service", "pricing-service", "delivery-service", "communications-service", "graphql-query-service"):
+            self.assertIn(svc, status_text)
+
 
 if __name__ == "__main__":
     unittest.main()
