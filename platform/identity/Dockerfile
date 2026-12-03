@@ -11,7 +11,7 @@ FROM quay.io/keycloak/keycloak:26.8.1 AS keycloak-base
 FROM registry.access.redhat.com/ubi9/ubi:9.7 AS jdk-security-update
 COPY --from=keycloak-base / /mnt/rootfs/
 RUN dnf --installroot=/mnt/rootfs --releasever=9 --setopt=install_weak_deps=False \
-        --nodocs upgrade -y java-21-openjdk-headless && \
+        --nodocs upgrade -y java-21-openjdk-headless sqlite-libs && \
     dnf --installroot=/mnt/rootfs clean all
 
 FROM keycloak-base
