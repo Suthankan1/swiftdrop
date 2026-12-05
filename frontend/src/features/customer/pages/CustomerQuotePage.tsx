@@ -1,5 +1,7 @@
-import { useEffect, useId, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { focusTaskHeading } from '../../../components/ui/focusTaskHeading'
+import { packagePresets } from '../components/packagePresets'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '../../../auth/context'
 import { Button } from '../../../components/ui/Button'
@@ -12,9 +14,31 @@ import { CustomerNav } from '../components/CustomerNav'
 import { formatCurrency } from '../components/customerUiUtils'
 
 
+function QuoteCountdown({ expiresAt, expired }: { expiresAt: string; expired: boolean }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (expired) return
+    const interval = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(interval)
+  }, [expired])
+  const seconds = Math.max(0, Math.ceil((Date.parse(expiresAt) - now) / 1000))
+  return <div className="quote-timer-badge">
+    {expired ? <strong>Quote Expired — Recalculate to book</strong> :
+      <span>Quote valid for: <strong>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</strong></span>}
+    <span className="visually-hidden" role="status">{expired ? 'Quote expired.' : seconds < 180 ? 'Less than three minutes remaining.' : ''}</span>
+  </div>
+}
+
 export function CustomerQuotePage() {
   const auth = useAuth()
+  return <BookingWorkspace key={auth.snapshot.subject ?? 'guest'} />
+}
+
+function BookingWorkspace() {
+  const auth = useAuth()
   const navigate = useNavigate()
+  const command = useRef<AbortController | null>(null)
+  useEffect(() => () => command.current?.abort(), [])
 
   // Form IDs for accessibility
   const pickupZoneId = useId()
@@ -61,8 +85,10 @@ export function CustomerQuotePage() {
   const zonesUnavailable = zonesQuery.isError || (zonesQuery.isSuccess && availableZones.length === 0)
 
   // Quote calculation parameters
-  const [pickupZone, setPickupZone] = useState('ZONE_1')
-  const [dropoffZone, setDropoffZone] = useState('ZONE_2')
+  const [pickupZone, setPickupZone] = useState('')
+  const [dropoffZone, setDropoffZone] = useState('')
+  const hasPickup = availableZones.some(zone => zone.zoneCode === pickupZone)
+  const hasDropoff = availableZones.some(zone => zone.zoneCode === dropoffZone)
   const [weightKg, setWeightKg] = useState('2.5')
   const [lengthCm, setLengthCm] = useState('30')
   const [widthCm, setWidthCm] = useState('20')
@@ -72,17 +98,31 @@ export function CustomerQuotePage() {
   // Validation feedback
   const [formValidationErrors, setFormValidationErrors] = useState<Record<string, string>>({})
 
+  if (zonesQuery.isSuccess && ((pickupZone && !hasPickup) || (dropoffZone && !hasDropoff))) {
+    const errors = { ...formValidationErrors }
+    if (pickupZone && !hasPickup) {
+      setPickupZone('')
+      errors.pickupZone = 'This pickup area is no longer available. Choose another area.'
+    }
+    if (dropoffZone && !hasDropoff) {
+      setDropoffZone('')
+      errors.dropoffZone = 'This delivery area is no longer available. Choose another area.'
+    }
+    setFormValidationErrors(errors)
+  }
+
   // Quote State
   const [rawQuote, setRawQuote] = useState<QuoteResponse | null>(null)
   const [quotedInputs, setQuotedInputs] = useState<string | null>(null)
   // A quote only applies to the exact inputs it was calculated for; any change requires a new quote.
   const currentInputs = [pickupZone, dropoffZone, weightKg, lengthCm, widthCm, heightCm, serviceTier].join('|')
-  const quote = rawQuote && quotedInputs === currentInputs ? rawQuote : null
+  const [attempt, setAttempt] = useState<{ payload: BookParcelRequest; key: string; price: QuoteResponse } | null>(null)
+  const quote = attempt?.price ?? (rawQuote && hasPickup && hasDropoff && quotedInputs === currentInputs ? rawQuote : null)
   const [isCalculating, setIsCalculating] = useState(false)
   const [quoteError, setQuoteError] = useState<string | null>(null)
 
-  // Countdown timer state
-  const [now, setNow] = useState(Date.now)
+  const [expiredQuote, setExpiredQuote] = useState<string | null>(null)
+  const priceHeading = useRef<HTMLHeadingElement>(null)
 
   // Booking Intake State
   const [pickupAddress, setPickupAddress] = useState('')
@@ -133,24 +173,13 @@ export function CustomerQuotePage() {
     }
   }, [bookingFieldErrors, bookingFieldIds])
 
-  // Live countdown timer for quote expiry
   useEffect(() => {
-    if (!quote?.expiresAt) return
-
-    const interval = setInterval(() => {
-      setNow(Date.now())
-    }, 1000)
-
-    return () => clearInterval(interval)
-  }, [quote?.expiresAt])
-
-  const secondsRemaining = quote?.expiresAt
-    ? Math.max(0, Math.floor((new Date(quote.expiresAt).getTime() - now) / 1000))
-    : null
-
-  const isQuoteExpired = Boolean(
-    quote && (quote.isExpired || (secondsRemaining !== null && secondsRemaining <= 0)),
-  )
+    if (!quote) return
+    focusTaskHeading(priceHeading.current)
+    const timer = window.setTimeout(() => setExpiredQuote(quote.quoteId), Math.max(0, Date.parse(quote.expiresAt) - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [quote])
+  const isQuoteExpired = Boolean(quote && (quote.isExpired || expiredQuote === quote.quoteId))
 
   // Calculated Volumetric Weight helper: (L * W * H) / 5000
   const volumetricWeightPreview = useMemo(() => {
@@ -163,27 +192,29 @@ export function CustomerQuotePage() {
   // Validate quote parameters
   function validateQuoteInputs(): boolean {
     const errors: Record<string, string> = {}
-    const weightNum = parseFloat(weightKg)
-    const lengthNum = parseInt(lengthCm, 10)
-    const widthNum = parseInt(widthCm, 10)
-    const heightNum = parseInt(heightCm, 10)
+    const weightNum = Number(weightKg)
+    const lengthNum = Number(lengthCm)
+    const widthNum = Number(widthCm)
+    const heightNum = Number(heightCm)
 
     if (isNaN(weightNum) || weightNum < 0.01 || weightNum > 30.0) {
       errors.weight = 'Weight must be between 0.01 kg and 30.00 kg.'
+    } else if (Number(weightNum.toFixed(2)) !== weightNum) {
+      errors.weight = 'Enter weight with up to two decimal places.'
     }
-    if (isNaN(lengthNum) || lengthNum < 1 || lengthNum > 150) {
-      errors.length = 'Length must be between 1 cm and 150 cm.'
+    if (!Number.isInteger(lengthNum) || lengthNum < 1 || lengthNum > 150) {
+      errors.length = 'Length must be a whole number between 1 cm and 150 cm.'
     }
-    if (isNaN(widthNum) || widthNum < 1 || widthNum > 150) {
-      errors.width = 'Width must be between 1 cm and 150 cm.'
+    if (!Number.isInteger(widthNum) || widthNum < 1 || widthNum > 150) {
+      errors.width = 'Width must be a whole number between 1 cm and 150 cm.'
     }
-    if (isNaN(heightNum) || heightNum < 1 || heightNum > 150) {
-      errors.height = 'Height must be between 1 cm and 150 cm.'
+    if (!Number.isInteger(heightNum) || heightNum < 1 || heightNum > 150) {
+      errors.height = 'Height must be a whole number between 1 cm and 150 cm.'
     }
-    if (!pickupZone) {
+    if (!hasPickup) {
       errors.pickupZone = 'Please select a pickup zone.'
     }
-    if (!dropoffZone) {
+    if (!hasDropoff) {
       errors.dropoffZone = 'Please select a dropoff zone.'
     }
 
@@ -194,7 +225,7 @@ export function CustomerQuotePage() {
   // Handle Calculate Quote
   async function handleCalculateQuote(e?: React.FormEvent) {
     if (e) e.preventDefault()
-    if (!validateQuoteInputs()) return
+    if (attempt || command.current || isCalculating || zonesUnavailable || !validateQuoteInputs()) return
 
     setIsCalculating(true)
     setQuoteError(null)
@@ -203,15 +234,16 @@ export function CustomerQuotePage() {
     const requestPayload: QuoteRequest = {
       pickupZone,
       dropoffZone,
-      weightKg: parseFloat(parseFloat(weightKg).toFixed(2)),
-      lengthCm: parseInt(lengthCm, 10),
-      widthCm: parseInt(widthCm, 10),
-      heightCm: parseInt(heightCm, 10),
+      weightKg: Number(weightKg),
+      lengthCm: Number(lengthCm),
+      widthCm: Number(widthCm),
+      heightCm: Number(heightCm),
       serviceTier,
     }
 
     try {
       const calculatedQuote = await pricingApi.calculateQuote(requestPayload)
+      setExpiredQuote(Date.parse(calculatedQuote.expiresAt) <= Date.now() ? calculatedQuote.quoteId : null)
       setRawQuote(calculatedQuote)
       setQuotedInputs(currentInputs)
       // Generate a stable idempotency key for this new quote session
@@ -297,17 +329,19 @@ export function CustomerQuotePage() {
   // Handle Confirm Booking
   async function handleConfirmBooking(e: React.FormEvent) {
     e.preventDefault()
-    if (!quote) return
-    if (isQuoteExpired) {
+    if (!quote || command.current || isCalculating) return
+    if (!attempt && (isQuoteExpired || Date.parse(quote.expiresAt) <= Date.now())) {
       setBookingError('Quote has expired. Please recalculate your quote to continue.')
       return
     }
-    if (!validateBookingInputs()) return
+    if (!attempt && !validateBookingInputs()) return
+    const controller = new AbortController()
+    command.current = controller
 
     setIsBooking(true)
     setBookingError(null)
 
-    const bookingPayload: BookParcelRequest = {
+    const bookingPayload: BookParcelRequest = attempt?.payload ?? {
       quoteId: quote.quoteId,
       pickupAddress: pickupAddress.trim(),
       dropoffAddress: dropoffAddress.trim(),
@@ -316,17 +350,25 @@ export function CustomerQuotePage() {
       deliveryNotes: deliveryNotes.trim() || undefined,
     }
 
+    const currentAttempt = attempt ?? { payload: bookingPayload, key: idempotencyKey, price: quote }
+    setAttempt(currentAttempt)
     try {
-      const bookedParcel = await deliveryApi.bookParcel(bookingPayload, idempotencyKey)
+      const bookedParcel = await deliveryApi.bookParcel(currentAttempt.payload, currentAttempt.key, controller.signal)
+      if (controller.signal.aborted) return
       // Navigate to confirmed booking screen passing the created parcel model
       navigate(`/customer/booking/confirmed/${encodeURIComponent(bookedParcel.parcelId)}`, {
         state: { parcel: bookedParcel },
       })
     } catch (err) {
-      if (err instanceof DeliveryError) {
+      if (controller.signal.aborted) return
+      if (!(err instanceof DeliveryError) || err.kind === 'unavailable' || err.kind === 'invalid-response') {
+        setBookingError('We could not confirm whether this parcel was booked. Check My deliveries or retry this same booking.')
+      } else {
+        setAttempt(null)
         if (err.kind === 'conflict') {
-          setBookingError('This quote has already been used. Get a new quote to book again.')
+          setBookingError('This quote has already been used. Check My deliveries for the parcel.')
         } else if (err.kind === 'expired') {
+          setExpiredQuote(quote.quoteId)
           setBookingError('This quote has expired. Please recalculate your quote before booking.')
         } else if (err.kind === 'validation-error') {
           setBookingError(err.message || 'Validation error in booking details.')
@@ -337,26 +379,18 @@ export function CustomerQuotePage() {
         } else {
           setBookingError(err.message || 'Delivery service was unable to confirm your booking.')
         }
-      } else {
-        setBookingError('A network error occurred while booking. Please try again.')
       }
     } finally {
-      setIsBooking(false)
+      command.current = null
+      if (!controller.signal.aborted) setIsBooking(false)
     }
-  }
-
-  // Format seconds into MM:SS
-  function formatCountdown(sec: number): string {
-    const mins = Math.floor(sec / 60)
-    const secs = sec % 60
-    return `${mins}:${secs < 10 ? '0' : ''}${secs}`
   }
 
   return (
     <div className="page-container customer-page customer-quote-page">
       <header className="page-heading">
         <p className="eyebrow">Customer space</p>
-        <h1>Delivery Quote &amp; <br />Booking Dispatch.</h1>
+        <h1>Send a parcel</h1>
         <p className="muted">
           Get a fixed delivery price, then book your parcel.
         </p>
@@ -364,9 +398,10 @@ export function CustomerQuotePage() {
 
       <CustomerNav />
 
+      {zonesQuery.isPending && <p role="status">Loading delivery areas…</p>}
       {zonesUnavailable && (
         <div className="feedback-banner is-error" role="alert">
-          <span>Delivery zones could not be loaded, so quotes are unavailable right now.</span>
+          <span>{zonesQuery.isError ? 'Couldn’t load delivery areas.' : 'No delivery areas available.'}</span>
           <Button type="button" variant="secondary" size="sm" disabled={zonesQuery.isFetching} onClick={() => void zonesQuery.refetch()}>
             Retry
           </Button>
@@ -393,13 +428,14 @@ export function CustomerQuotePage() {
         {/* Left Column: Quote Parameters Form */}
         <div className="card quote-form-card">
           <div className="card-header">
-            <h2>1. Shipment &amp; Route Details</h2>
+            <h2>1. Get a price</h2>
             <p className="muted text-sm">
-              Origin and destination pricing zones define base transit tariffs.
+              Choose the pickup and delivery areas, then enter the parcel measurements.
             </p>
           </div>
 
           <form onSubmit={handleCalculateQuote} noValidate>
+            <fieldset className="booking-price-fields" disabled={!!attempt || isCalculating || isBooking}>
             <div className="form-group-grid">
               <div className="form-group">
                 <label htmlFor={pickupZoneId}>Pickup Zone</label>
@@ -415,6 +451,7 @@ export function CustomerQuotePage() {
                   aria-invalid={Boolean(formValidationErrors.pickupZone)}
                   aria-describedby={fieldDescribedBy('pickupZone')}
                 >
+                  <option value="">Choose pickup area</option>
                   {availableZones.map((z) => (
                     <option key={z.zoneCode} value={z.zoneCode}>
                       {z.name} ({z.zoneCode}) — ~{z.standardTransitHours}h transit
@@ -442,9 +479,10 @@ export function CustomerQuotePage() {
                   aria-invalid={Boolean(formValidationErrors.dropoffZone)}
                   aria-describedby={fieldDescribedBy('dropoffZone')}
                 >
+                  <option value="">Choose delivery area</option>
                   {availableZones.map((z) => (
                     <option key={z.zoneCode} value={z.zoneCode}>
-                      {z.name} ({z.zoneCode})
+                      {z.name} ({z.zoneCode}) — ~{z.standardTransitHours}h transit
                     </option>
                   ))}
                 </select>
@@ -456,18 +494,16 @@ export function CustomerQuotePage() {
               </div>
             </div>
 
+            <Button type="button" variant="secondary" disabled={isCalculating || isBooking}
+              onClick={() => { setPickupZone(dropoffZone); setDropoffZone(pickupZone) }}>Swap areas</Button>
+
             {/* Package Size Quick Presets */}
             <div className="size-presets-bar" style={{ marginBottom: '16px' }}>
               <label className="field-label" style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', fontWeight: 600 }}>
                 Quick Package Size Presets:
               </label>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {[
-                  { label: '✉️ Document (0.3kg)', weight: '0.3', l: '30', w: '21', h: '2' },
-                  { label: '📦 Small Box (1.5kg)', weight: '1.5', l: '30', w: '20', h: '15' },
-                  { label: '📦 Medium Carton (5.0kg)', weight: '5.0', l: '40', w: '30', h: '25' },
-                  { label: '📦 Freight (15.0kg)', weight: '15.0', l: '60', w: '50', h: '40' },
-                ].map((preset) => (
+                {packagePresets.map((preset) => (
                   <Button
                     key={preset.label}
                     variant="tonal"
@@ -484,7 +520,7 @@ export function CustomerQuotePage() {
                       clearQuoteFieldError('height')
                     }}
                   >
-                    {preset.label}
+                    {preset.label} · {preset.l} × {preset.w} × {preset.h} cm
                   </Button>
                 ))}
               </div>
@@ -596,11 +632,11 @@ export function CustomerQuotePage() {
               </div>
             </div>
 
-            <div className="volumetric-helper-note">
+            <details className="volumetric-helper-note"><summary>How parcel size affects price</summary>
               <span>Estimated Volumetric Weight:</span>
               <strong>{volumetricWeightPreview} kg</strong>
               <small className="muted">(L × W × H / 5000)</small>
-            </div>
+            </details>
 
             {/* Service Tier Comparison Selection */}
             <div className="service-tier-selection" style={{ margin: '14px 0', padding: '12px', background: 'var(--sd-surface-card, #f8fafc)', borderRadius: '8px', border: '1px solid var(--sd-border, #e2e8f0)' }}>
@@ -636,13 +672,14 @@ export function CustomerQuotePage() {
               <Button
                 type="submit"
                 variant="primary"
-                disabled={isCalculating || isBooking || zonesUnavailable}
+                disabled={isCalculating || isBooking || zonesUnavailable || !hasPickup || !hasDropoff}
                 isLoading={isCalculating}
-                loadingText="Calculating Rate..."
+                loadingText="Getting price…"
               >
-                {quote ? 'Recalculate Rate' : 'Calculate Delivery Quote'}
+                {quote ? 'Get updated price' : 'Get price'}
               </Button>
             </div>
+            </fieldset>
           </form>
         </div>
 
@@ -682,7 +719,7 @@ export function CustomerQuotePage() {
                 <div className="quote-card-header">
                   <div>
                     <p className="eyebrow">Calculated Quote</p>
-                    <h2 id="quote-summary-heading">Guaranteed Price</h2>
+                    <h2 id="quote-summary-heading" ref={priceHeading} tabIndex={-1}>Guaranteed Price</h2>
                   </div>
                   <span className={`size-badge size-badge-${quote.sizeCategory.toLowerCase()}`}>
                     {quote.sizeCategory} Parcel
@@ -695,30 +732,13 @@ export function CustomerQuotePage() {
                   </div>
                 </div>
 
-                {/* Expiry Countdown Banner */}
-                <div
-                  className={`quote-timer-badge ${
-                    isQuoteExpired ? 'is-expired' : (secondsRemaining ?? 999) < 180 ? 'is-warning' : 'is-active'
-                  }`}
-                  role="status"
-                  aria-live="polite"
-                >
-                  <span className="timer-icon" aria-hidden="true">⏱</span>
-                  {isQuoteExpired ? (
-                    <strong>Quote Expired — Recalculate to book</strong>
-                  ) : secondsRemaining !== null ? (
-                    <span>
-                      Quote valid for: <strong>{formatCountdown(secondsRemaining)}</strong>
-                    </span>
-                  ) : (
-                    <span>Valid quote</span>
-                  )}
-                </div>
+                <p>{zoneName(quote.pickupZone)} → {zoneName(quote.dropoffZone)} · {quote.serviceTier === 'EXPRESS' ? 'Same day' : 'Standard'}</p>
+                {!attempt && <QuoteCountdown expiresAt={quote.expiresAt} expired={isQuoteExpired} />}
 
-                {isQuoteExpired && (
+                {isQuoteExpired && !attempt && (
                   <div className="expired-callout">
                     <p>
-                      Pricing quotes are valid for 15 minutes to guarantee network delivery capacity. Please click recalculate to refresh the rate.
+                      Get a fresh price to continue. Your booking details are saved on this page.
                     </p>
                     <Button
                       variant="secondary"
@@ -731,6 +751,7 @@ export function CustomerQuotePage() {
                 )}
 
                 {/* Pricing Breakdown Table */}
+                <details><summary>Price breakdown</summary>
                 <dl className="quote-breakdown-list">
                   <div className="breakdown-row">
                     <dt>Base Fee</dt>
@@ -762,14 +783,14 @@ export function CustomerQuotePage() {
                     <dt>Route</dt>
                     <dd>{zoneName(quote.pickupZone)} → {zoneName(quote.dropoffZone)}</dd>
                   </div>
-                </dl>
+                </dl></details>
               </div>
 
               {/* Booking Intake Card */}
-              {!isQuoteExpired && (
+              {(!isQuoteExpired || attempt) && (
                 <div className="card booking-intake-card">
                   <div className="card-header">
-                    <h2>2. Complete Booking Information</h2>
+                    <h2>2. Add addresses and recipient</h2>
                     <p className="muted text-sm">
                       Enter pickup address and recipient contact details to confirm dispatch.
                     </p>
@@ -777,7 +798,7 @@ export function CustomerQuotePage() {
 
                   {bookingError && (
                     <div className="feedback-banner is-error" role="alert" aria-live="assertive">
-                      <span>{bookingError}</span>
+                      <span>{bookingError} <Link to="/customer/history">My deliveries</Link></span>
                       <button
                         type="button"
                         className="feedback-dismiss"
@@ -802,7 +823,7 @@ export function CustomerQuotePage() {
                           setPickupAddress(e.target.value)
                           clearBookingFieldError('pickupAddress')
                         }}
-                        disabled={isBooking}
+                        disabled={isBooking || !!attempt}
                         required
                         aria-invalid={Boolean(bookingFieldErrors.pickupAddress)}
                         aria-describedby={fieldDescribedBy('pickupAddress')}
@@ -826,7 +847,7 @@ export function CustomerQuotePage() {
                           setDropoffAddress(e.target.value)
                           clearBookingFieldError('dropoffAddress')
                         }}
-                        disabled={isBooking}
+                        disabled={isBooking || !!attempt}
                         required
                         aria-invalid={Boolean(bookingFieldErrors.dropoffAddress)}
                         aria-describedby={fieldDescribedBy('dropoffAddress')}
@@ -851,7 +872,7 @@ export function CustomerQuotePage() {
                             setRecipientName(e.target.value)
                             clearBookingFieldError('recipientName')
                           }}
-                          disabled={isBooking}
+                          disabled={isBooking || !!attempt}
                           required
                           aria-invalid={Boolean(bookingFieldErrors.recipientName)}
                           aria-describedby={fieldDescribedBy('recipientName')}
@@ -865,6 +886,7 @@ export function CustomerQuotePage() {
 
                       <div className="form-group">
                         <label htmlFor={recipientPhoneId}>Recipient Phone Number</label>
+                        <small id={`${recipientPhoneId}-hint`}>Use +94 followed by 9 digits, for example +94771234567.</small>
                         <input
                           id={recipientPhoneId}
                           type="tel"
@@ -876,10 +898,10 @@ export function CustomerQuotePage() {
                             setRecipientPhone(e.target.value)
                             clearBookingFieldError('recipientPhone')
                           }}
-                          disabled={isBooking}
+                          disabled={isBooking || !!attempt}
                           required
                           aria-invalid={Boolean(bookingFieldErrors.recipientPhone)}
-                          aria-describedby={fieldDescribedBy('recipientPhone')}
+                          aria-describedby={fieldDescribedBy('recipientPhone', `${recipientPhoneId}-hint`)}
                         />
                         {bookingFieldErrors.recipientPhone && (
                           <p id={`${recipientPhoneId}-error`} className="form-error" role="alert">
@@ -903,7 +925,7 @@ export function CustomerQuotePage() {
                           setDeliveryNotes(e.target.value)
                           clearBookingFieldError('deliveryNotes')
                         }}
-                        disabled={isBooking}
+                        disabled={isBooking || !!attempt}
                         aria-invalid={Boolean(bookingFieldErrors.deliveryNotes)}
                         aria-describedby={fieldDescribedBy('deliveryNotes')}
                       />
@@ -915,16 +937,17 @@ export function CustomerQuotePage() {
                     </div>
 
                     <div className="booking-submit-wrap">
+                      <h3>3. Confirm booking</h3>
                       <Button
                         type="submit"
                         variant="primary"
                         size="lg"
                         fullWidth
-                        disabled={isBooking || isQuoteExpired}
+                        disabled={isBooking || isCalculating || (isQuoteExpired && !attempt)}
                         isLoading={isBooking}
-                        loadingText="Booking…"
+                        loadingText="Booking delivery…"
                       >
-                        Confirm &amp; Book Delivery — {formatCurrency(quote.totalAmountMinorUnits, quote.currency)}
+                        {attempt ? 'Retry this booking' : 'Book delivery for'} {formatCurrency(quote.totalAmountMinorUnits, quote.currency)}
                       </Button>
                       <p className="muted text-xs secure-notice">
                         🔒 Pressing Book more than once still books only one parcel.

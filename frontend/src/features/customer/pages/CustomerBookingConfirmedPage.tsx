@@ -16,6 +16,7 @@ export function CustomerBookingConfirmedPage() {
   // Grab parcel state passed from navigation if available
   const locationParcel = (location.state as { parcel?: ParcelDetailResponse } | null)?.parcel
 
+  const [copyFailed, setCopyFailed] = useState(false)
   const [copied, setCopied] = useState(false)
 
   const deliveryApi = useMemo(
@@ -28,27 +29,26 @@ export function CustomerBookingConfirmedPage() {
 
   // Query to support page refresh, deep linking, and bookmarking
   const parcelQuery = useQuery({
-    queryKey: ['private', 'parcel-detail', parcelId],
+    queryKey: ['private', 'parcel-detail', auth.snapshot.subject, parcelId],
     enabled: Boolean(parcelId) && auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('CUSTOMER'),
     queryFn: async ({ signal }) => {
       if (!parcelId) throw new DeliveryError('not-found', 'Missing parcel reference.')
       return deliveryApi.getParcel(parcelId, signal)
     },
-    initialData: locationParcel?.parcelId === parcelId ? locationParcel : undefined,
+    initialData: locationParcel?.createdBySub === auth.snapshot.subject && locationParcel?.parcelId === parcelId ? locationParcel : undefined,
     staleTime: 30_000,
   })
 
   const parcel = parcelQuery.data
 
   async function handleCopyTracking(trackingNumber: string) {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(trackingNumber)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 2500)
-      } catch {
-        // Fallback if clipboard permission is denied
-      }
+    setCopyFailed(false)
+    try {
+      await navigator.clipboard.writeText(trackingNumber)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2500)
+    } catch {
+      setCopyFailed(true)
     }
   }
 
@@ -60,7 +60,7 @@ export function CustomerBookingConfirmedPage() {
         <p className="eyebrow">Customer space</p>
         {parcel ? (
           <>
-            <h1>Booking Confirmed &amp; <br />Scheduled for Dispatch.</h1>
+            <h1>Parcel booked</h1>
             <p className="muted">
               Your parcel is booked.
             </p>
@@ -142,6 +142,8 @@ export function CustomerBookingConfirmedPage() {
                   {copied ? '✓ Copied' : 'Copy Tracking Number'}
                 </Button>
               </div>
+              {copyFailed && <p role="status">Select the tracking number and copy it manually.</p>}
+              <Link className="button button-primary" to={`/tracking/${encodeURIComponent(parcel.trackingNumber)}`}>Track this parcel</Link>
               <p className="tracking-hero-hint muted text-xs">
                 Share this reference with the recipient for real-time tracking updates.
               </p>
@@ -207,7 +209,7 @@ export function CustomerBookingConfirmedPage() {
                 <div className="step-content">
                   <strong>Courier Collection</strong>
                   <p className="muted text-sm">
-                    A dispatcher will assign a courier to collect your parcel from the specified pickup address.
+                    {parcel.activeCourierSub ? 'A courier has been assigned to your parcel.' : 'A dispatcher will assign a courier to collect your parcel.'}
                   </p>
                 </div>
               </li>
@@ -236,7 +238,7 @@ export function CustomerBookingConfirmedPage() {
                 View in Delivery History
               </Link>
               <Link to="/customer/quote" className="button button-secondary">
-                Book Another Delivery
+                Book another parcel
               </Link>
               <Link to="/customer" className="button button-secondary">
                 Return to Profile

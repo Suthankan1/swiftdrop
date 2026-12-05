@@ -1,4 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { AuthContext } from '../../../auth/context'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -153,7 +155,7 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
       </TestProviders>,
     )
 
-    expect(screen.getByRole('heading', { name: /delivery quote & booking dispatch/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /send a parcel/i })).toBeInTheDocument()
     expect(screen.getByLabelText(/pickup zone/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/dropoff zone/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/physical weight/i)).toHaveValue(2.5)
@@ -165,6 +167,44 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
     expect(screen.getByText('1.80 kg')).toBeInTheDocument()
   })
 
+  it.each([1, 150, 151, 30.5])('validates %s cm and submits only the selected catalogue areas', async length => {
+    const zones = testZonesResponse.zones.map((zone, index) => ({ ...zone, zoneCode: index === 0 ? 'WEST' : 'EAST' }))
+    mockFetch.mockResolvedValueOnce(Response.json({ ...testZonesResponse, zones }))
+    const user = userEvent.setup({ delay: null })
+    render(<TestProviders auth={customerAuth}><MemoryRouter initialEntries={['/customer/quote']}><AppRoutes /></MemoryRouter></TestProviders>)
+    await screen.findAllByRole('option', { name: /WEST/ })
+    const submit = screen.getByRole('button', { name: /get price/i })
+    expect(submit).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText(/pickup zone/i), 'WEST')
+    await user.selectOptions(screen.getByLabelText(/dropoff zone/i), 'EAST')
+    const input = screen.getByLabelText(/length/i)
+    await user.clear(input)
+    await user.type(input, String(length))
+    await user.click(submit)
+    expect(input).toHaveValue(length)
+    const posts = mockFetch.mock.calls.filter(([url]) => String(url).endsWith('/quotes'))
+    if (length === 1 || length === 150) {
+      expect(posts).toHaveLength(1)
+      expect(JSON.parse(String(posts[0]?.[1]?.body))).toMatchObject({ pickupZone: 'WEST', dropoffZone: 'EAST', lengthCm: length })
+    } else {
+      expect(posts).toHaveLength(0)
+      expect(input).toHaveFocus()
+      expect(input).toHaveAccessibleDescription(/whole number between 1 cm and 150 cm/i)
+    }
+  })
+  it('retains valid areas and clears a removed selection after catalogue refresh', async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const user = userEvent.setup()
+    render(<QueryClientProvider client={cache}><AuthContext value={customerAuth}>
+      <MemoryRouter initialEntries={['/customer/quote']}><AppRoutes /></MemoryRouter>
+    </AuthContext></QueryClientProvider>)
+    await chooseDeliveryAreas(user)
+    await act(async () => { cache.setQueryData(['public', 'pricing-zones'], testZonesResponse.zones.slice(0, 1)) })
+    expect(screen.getByLabelText(/pickup zone/i)).toHaveValue('ZONE_1')
+    await waitFor(() => expect(screen.getByLabelText(/dropoff zone/i)).toHaveValue(''))
+    expect(screen.getByRole('button', { name: /get price/i })).toBeDisabled()
+    expect(screen.getByText(/delivery area is no longer available/i)).toBeInTheDocument()
+  })
   it('validates physical weight and dimensions client-side before calling quote API', async () => {
     const user = userEvent.setup({ delay: null })
     render(
@@ -179,7 +219,8 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
     await user.clear(weightInput)
     await user.type(weightInput, '45.0') // exceeds max 30.00 kg
 
-    const calcButton = screen.getByRole('button', { name: /calculate delivery quote/i })
+    await chooseDeliveryAreas(user)
+    const calcButton = screen.getByRole('button', { name: /get price/i })
     await user.click(calcButton)
 
     expect(await screen.findByText(/weight must be between 0.01 kg and 30.00 kg/i)).toBeInTheDocument()
@@ -213,7 +254,8 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
     await user.type(width, '151')
     await user.clear(height)
     await user.type(height, '0')
-    await user.click(screen.getByRole('button', { name: /calculate delivery quote/i }))
+    await chooseDeliveryAreas(user)
+    await user.click(screen.getByRole('button', { name: /get price/i }))
 
     expect(weight).toHaveAttribute('aria-invalid', 'true')
     expect(length).toHaveAttribute('aria-invalid', 'true')
@@ -241,7 +283,8 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
       </TestProviders>,
     )
 
-    const calcButton = screen.getByRole('button', { name: /calculate delivery quote/i })
+    await chooseDeliveryAreas(user)
+    const calcButton = screen.getByRole('button', { name: /get price/i })
     await user.click(calcButton)
 
     await waitFor(() => {
@@ -266,17 +309,18 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
       </TestProviders>,
     )
 
-    await user.click(screen.getByRole('button', { name: /calculate delivery quote/i }))
+    await chooseDeliveryAreas(user)
+    await user.click(screen.getByRole('button', { name: /get price/i }))
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /confirm & book delivery/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /book delivery for/i })).toBeInTheDocument()
     })
 
     const weight = screen.getByLabelText(/physical weight/i)
     await user.clear(weight)
     await user.type(weight, '25')
 
-    expect(screen.queryByRole('button', { name: /confirm & book delivery/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /calculate delivery quote/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /book delivery for/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /get price/i })).toBeInTheDocument()
   })
 
   it('handles quote calculation API failure gracefully', async () => {
@@ -309,7 +353,8 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
       </TestProviders>,
     )
 
-    const calcButton = screen.getByRole('button', { name: /calculate delivery quote/i })
+    await chooseDeliveryAreas(user)
+    const calcButton = screen.getByRole('button', { name: /get price/i })
     await user.click(calcButton)
 
     expect(
@@ -328,13 +373,14 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
     )
 
     // First calculate quote
-    await user.click(screen.getByRole('button', { name: /calculate delivery quote/i }))
+    await chooseDeliveryAreas(user)
+    await user.click(screen.getByRole('button', { name: /get price/i }))
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /complete booking information/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /add addresses and recipient/i })).toBeInTheDocument()
     })
 
     // Attempt booking with empty fields
-    const bookButton = screen.getByRole('button', { name: /confirm & book delivery/i })
+    const bookButton = screen.getByRole('button', { name: /book delivery for/i })
     await user.click(bookButton)
 
     expect(screen.getByText(/pickup street address is required/i)).toBeInTheDocument()
@@ -359,8 +405,9 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
       </TestProviders>,
     )
 
-    await user.click(screen.getByRole('button', { name: /calculate delivery quote/i }))
-    await screen.findByRole('heading', { name: /complete booking information/i })
+    await chooseDeliveryAreas(user)
+    await user.click(screen.getByRole('button', { name: /get price/i }))
+    await screen.findByRole('heading', { name: /add addresses and recipient/i })
 
     await user.type(screen.getByLabelText(/pickup street address/i), '123 Galle Road, Colombo 03')
     await user.type(screen.getByLabelText(/dropoff street address/i), '45 Kandy Road, Gampaha')
@@ -368,7 +415,7 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
     const phoneInput = screen.getByLabelText(/recipient phone number/i)
     await user.type(phoneInput, '0704038632')
 
-    await user.click(screen.getByRole('button', { name: /confirm & book delivery/i }))
+    await user.click(screen.getByRole('button', { name: /book delivery for/i }))
 
     expect(
       screen.getByText(/phone number must be in \+94xxxxxxxxx format \(e\.g\. \+94704038632\)\./i),
@@ -390,9 +437,10 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
       </TestProviders>,
     )
 
-    await user.click(screen.getByRole('button', { name: /calculate delivery quote/i }))
-    await screen.findByRole('heading', { name: /complete booking information/i })
-    await user.click(screen.getByRole('button', { name: /confirm & book delivery/i }))
+    await chooseDeliveryAreas(user)
+    await user.click(screen.getByRole('button', { name: /get price/i }))
+    await screen.findByRole('heading', { name: /add addresses and recipient/i })
+    await user.click(screen.getByRole('button', { name: /book delivery for/i }))
 
     const pickup = screen.getByLabelText(/pickup street address/i)
     const dropoff = screen.getByLabelText(/dropoff street address/i)
@@ -419,9 +467,10 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
     )
 
     // 1. Calculate quote
-    await user.click(screen.getByRole('button', { name: /calculate delivery quote/i }))
+    await chooseDeliveryAreas(user)
+    await user.click(screen.getByRole('button', { name: /get price/i }))
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /complete booking information/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /add addresses and recipient/i })).toBeInTheDocument()
     })
 
     // 2. Fill booking fields
@@ -432,12 +481,12 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
     await user.type(screen.getByLabelText(/special delivery instructions/i), 'Leave at front desk')
 
     // 3. Confirm booking
-    const bookButton = screen.getByRole('button', { name: /confirm & book delivery/i })
+    const bookButton = screen.getByRole('button', { name: /book delivery for/i })
     await user.click(bookButton)
 
     // 4. Verify arrival at Confirmed Booking screen
     await waitFor(() => {
-      expect(screen.getByRole('heading', { level: 1, name: /booking confirmed/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { level: 1, name: /parcel booked/i })).toBeInTheDocument()
       expect(screen.getByText('SWD-20261026-A1B2C3')).toBeInTheDocument()
     })
 
@@ -454,6 +503,28 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
       }),
     )
   }, 15_000)
+
+  it('retries an unconfirmed booking with the identical payload and key', async () => {
+    const user = userEvent.setup({ delay: null })
+    render(<TestProviders auth={customerAuth}><MemoryRouter initialEntries={['/customer/quote']}><AppRoutes /></MemoryRouter></TestProviders>)
+    await chooseDeliveryAreas(user)
+    await user.click(screen.getByRole('button', { name: /get price/i }))
+    await user.type(await screen.findByLabelText(/pickup street address/i), '12 Station Road')
+    await user.type(screen.getByLabelText(/dropoff street address/i), '34 Temple Road')
+    await user.type(screen.getByLabelText(/recipient full name/i), 'Nimal Perera')
+    await user.type(screen.getByLabelText(/recipient phone number/i), '+94771234567')
+    mockFetch.mockRejectedValueOnce(new TypeError('Connection lost'))
+    await user.click(screen.getByRole('button', { name: /book delivery for/i }))
+    expect(await screen.findByRole('button', { name: /retry this booking/i })).toBeEnabled()
+    expect(screen.getByLabelText(/pickup street address/i)).toBeDisabled()
+    expect(screen.getByRole('button', { name: /get updated price/i })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: /retry this booking/i }))
+    expect(await screen.findByRole('heading', { name: /parcel booked/i })).toBeInTheDocument()
+    const requests = mockFetch.mock.calls.filter(([url, init]) => String(url).endsWith('/parcels') && init?.method === 'POST')
+    expect(requests).toHaveLength(2)
+    expect(requests[1]?.[1]?.headers).toEqual(requests[0]?.[1]?.headers)
+    expect(requests[1]?.[1]?.body).toBe(requests[0]?.[1]?.body)
+  })
 
   it('handles 409 Conflict when quote was already consumed with error recovery', async () => {
     mockFetch.mockImplementation((url: string | URL | Request, init?: RequestInit) => {
@@ -489,9 +560,10 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
     )
 
     // Calculate quote
-    await user.click(screen.getByRole('button', { name: /calculate delivery quote/i }))
+    await chooseDeliveryAreas(user)
+    await user.click(screen.getByRole('button', { name: /get price/i }))
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /complete booking information/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /add addresses and recipient/i })).toBeInTheDocument()
     })
 
     // Fill fields
@@ -501,7 +573,7 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
     await user.type(screen.getByLabelText(/recipient phone number/i), '+94771234567')
 
     // Submit
-    await user.click(screen.getByRole('button', { name: /confirm & book delivery/i }))
+    await user.click(screen.getByRole('button', { name: /book delivery for/i }))
 
     expect(
       await screen.findByText(/this quote has already been used/i),
@@ -535,7 +607,8 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
       </TestProviders>,
     )
 
-    await user.click(screen.getByRole('button', { name: /calculate delivery quote/i }))
+    await chooseDeliveryAreas(user)
+    await user.click(screen.getByRole('button', { name: /get price/i }))
 
     await waitFor(() => {
       expect(screen.getByText(/quote expired — recalculate to book/i)).toBeInTheDocument()
@@ -543,6 +616,12 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
 
     expect(screen.getByRole('button', { name: /refresh quote rate/i })).toBeInTheDocument()
     // Booking form should not be shown when expired
-    expect(screen.queryByRole('heading', { name: /complete booking information/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /add addresses and recipient/i })).not.toBeInTheDocument()
   })
 })
+
+async function chooseDeliveryAreas(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findAllByRole('option', { name: /ZONE_1/ })
+  await user.selectOptions(screen.getByLabelText(/pickup zone/i), 'ZONE_1')
+  await user.selectOptions(screen.getByLabelText(/dropoff zone/i), 'ZONE_2')
+}
