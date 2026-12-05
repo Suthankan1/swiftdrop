@@ -13,7 +13,7 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@12.11.2 --activate
 
 # Copy dependency lockfiles
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 
 # Install dependencies with strict frozen lockfile
 RUN pnpm install --frozen-lockfile
