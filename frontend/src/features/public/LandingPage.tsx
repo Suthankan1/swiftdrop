@@ -110,14 +110,25 @@ export function LandingPage() {
   const revealRoot = useRevealOnScroll<HTMLDivElement>()
   const heroPointer = usePointerEffects<HTMLElement>()
 
-  const availableWorkspaces = isAuthenticated
-    ? authorized.map(workspace => ({
-        to: workspace.path, title: workspace.label, cta: `Open ${workspace.label}`,
-        icon: WORKSPACES.find(item => item.to === workspace.path)?.icon ?? <TruckIcon />,
-        body: WORKSPACES.find(item => item.to === workspace.path)?.body ??
-          (workspace.path === '/admin' ? 'Manage people, businesses, prices and reports.' : 'Assign parcels and check courier workloads.'),
-      }))
-    : WORKSPACES
+  const availableWorkspaces: Workspace[] = isAuthenticated
+    ? [
+        ...authorized.map(workspace => ({
+          to: workspace.path, title: workspace.label, cta: `Open ${workspace.label}`,
+          icon: WORKSPACES.find(item => item.to === workspace.path)?.icon ?? <TruckIcon />,
+          body: WORKSPACES.find(item => item.to === workspace.path)?.body ??
+            (workspace.path === '/admin' ? 'Manage people, businesses, prices and reports.' : 'Assign parcels and check courier workloads.'),
+        })),
+        ...(!roles.includes('MERCHANT')
+          ? [{
+              to: '/merchant/enroll',
+              title: 'Register a business',
+              cta: 'Register a business',
+              icon: <StoreIcon />,
+              body: 'Apply for a merchant account to upload orders, connect store tools and track business deliveries.',
+            }]
+          : []),
+      ]
+    : [...WORKSPACES]
 
   function handleTrackSubmit(e: FormEvent) {
     e.preventDefault()
@@ -181,7 +192,6 @@ export function LandingPage() {
           <p className="landing-lead">Whether sending a single gift, fulfilling thousands of merchant orders, or navigating city routes.</p>
         </div>
         <div className="workspace-grid">
-          {isAuthenticated && !roles.includes('MERCHANT') && <ButtonLink to="/merchant/enroll" variant="secondary">Register a business</ButtonLink>}
           {availableWorkspaces.map((workspace, index) => (
             <div key={workspace.to} className="workspace-item" data-reveal style={revealDelay(index * 80)}>
               <WorkspaceCard workspace={workspace} />

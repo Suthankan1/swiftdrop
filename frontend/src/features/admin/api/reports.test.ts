@@ -113,7 +113,6 @@ describe('adminDashboard response validation', () => {
   it.each([
     ['rate above 1', adminDashboardFixture({ terminalSuccessRate: 1.2 })],
     ['negative rate', adminDashboardFixture({ terminalSuccessRate: -0.1 })],
-    ['active above total', adminDashboardFixture({ activeParcelsCount: 28 })],
     ['preview larger than pending count', adminDashboardFixture({ pendingMerchantsCount: 1 })],
     ['malformed merchant ID', adminDashboardFixture({ recentPendingMerchants: [{ ...merchant, merchantId: 'merchant-1' }] })],
     ['duplicate merchant IDs', adminDashboardFixture({ recentPendingMerchants: [merchant, { ...merchant, merchantId: merchant.merchantId.toUpperCase() }] })],
@@ -126,6 +125,11 @@ describe('adminDashboard response validation', () => {
   })
   it('accepts an empty review queue', () => {
     expect(parseAdminDashboard(adminDashboardFixture({ pendingMerchantsCount: 0, recentPendingMerchants: [] })).recentPendingMerchants).toEqual([])
+  })
+  it('accepts active in-flight counts larger than today\'s total parcels count', () => {
+    const summary = parseAdminDashboard(adminDashboardFixture({ totalParcelsCount: 0, activeParcelsCount: 3, terminalSuccessRate: 0 }))
+    expect(summary.totalParcelsCount).toBe(0)
+    expect(summary.activeParcelsCount).toBe(3)
   })
 })
 
