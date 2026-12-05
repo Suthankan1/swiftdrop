@@ -66,7 +66,7 @@ class StaffRoleReconciliationServiceTest {
         );
 
         when(identityAdapter.identityExists(courierSub)).thenReturn(true);
-        when(staffProfiles.findByKeycloakSub(courierSub)).thenReturn(Optional.empty());
+        when(staffProfiles.lockByKeycloakSub(courierSub)).thenReturn(Optional.empty());
         when(staffProfiles.existsByStaffId("STF-2026-0042")).thenReturn(false);
         when(staffProfiles.save(any(StaffProfile.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(identityAdapter.grantRole(courierSub, "COURIER"))
@@ -97,7 +97,7 @@ class StaffRoleReconciliationServiceTest {
         when(accountProfiles.findById(profileId)).thenReturn(Optional.of(mockAccount));
         when(identityAdapter.identityExists(profileId.toString())).thenReturn(false);
         when(identityAdapter.identityExists(courierSub)).thenReturn(true);
-        when(staffProfiles.findByKeycloakSub(courierSub)).thenReturn(Optional.empty());
+        when(staffProfiles.lockByKeycloakSub(courierSub)).thenReturn(Optional.empty());
         when(staffProfiles.existsByStaffId("STF-2026-0043")).thenReturn(false);
         when(staffProfiles.save(any(StaffProfile.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(identityAdapter.grantRole(courierSub, "DISPATCHER"))
@@ -162,7 +162,7 @@ class StaffRoleReconciliationServiceTest {
         );
 
         when(identityAdapter.identityExists(courierSub)).thenReturn(true);
-        when(staffProfiles.findByKeycloakSub(courierSub)).thenReturn(Optional.of(existing));
+        when(staffProfiles.lockByKeycloakSub(courierSub)).thenReturn(Optional.of(existing));
         when(identityAdapter.getUserRoles(courierSub)).thenReturn(Set.of("COURIER"));
 
         StaffProfileResponse response = service.provisionStaff(adminIdentity, command);
@@ -181,7 +181,7 @@ class StaffRoleReconciliationServiceTest {
                 "FIELD_LOGISTICS", "ZONE-1", StaffStatus.ACTIVE, Instant.now(), Instant.now()
         );
 
-        when(staffProfiles.findByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
+        when(staffProfiles.lockByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
         when(identityAdapter.reconcileRole(courierSub, "COURIER", true))
                 .thenReturn(ReconciliationResult.success(courierSub, "COURIER", "Role granted"));
 
@@ -199,7 +199,7 @@ class StaffRoleReconciliationServiceTest {
                 "FIELD_LOGISTICS", "ZONE-1", StaffStatus.SUSPENDED, Instant.now(), Instant.now()
         );
 
-        when(staffProfiles.findByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
+        when(staffProfiles.lockByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
         when(identityAdapter.reconcileRole(courierSub, "COURIER", false))
                 .thenReturn(ReconciliationResult.success(courierSub, "COURIER", "Role revoked"));
 
@@ -217,7 +217,7 @@ class StaffRoleReconciliationServiceTest {
                 "FIELD_LOGISTICS", "ZONE-1", StaffStatus.ACTIVE, Instant.now(), Instant.now()
         );
 
-        when(staffProfiles.findByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
+        when(staffProfiles.lockByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
         when(identityAdapter.reconcileRole(courierSub, "COURIER", false))
                 .thenReturn(ReconciliationResult.success(courierSub, "COURIER", "Role revoked"));
 
@@ -236,7 +236,7 @@ class StaffRoleReconciliationServiceTest {
                 UUID.randomUUID(), null, courierSub, "STF-2026-0042", StaffRole.COURIER,
                 "FIELD_LOGISTICS", "ZONE-1", StaffStatus.SUSPENDED, Instant.now(), Instant.now()
         );
-        when(staffProfiles.findByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
+        when(staffProfiles.lockByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
         when(identityAdapter.identityExists(courierSub)).thenReturn(true);
         when(identityAdapter.reconcileRole(courierSub, "COURIER", true))
                 .thenReturn(ReconciliationResult.success(courierSub, "COURIER", "Role granted"));
@@ -256,7 +256,7 @@ class StaffRoleReconciliationServiceTest {
                 UUID.randomUUID(), null, courierSub, "STF-2026-0042", StaffRole.COURIER,
                 "FIELD_LOGISTICS", "ZONE-1", StaffStatus.SUSPENDED, Instant.now(), Instant.now()
         );
-        when(staffProfiles.findByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
+        when(staffProfiles.lockByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
         when(identityAdapter.identityExists(courierSub)).thenReturn(true);
         when(identityAdapter.reconcileRole(courierSub, "COURIER", true))
                 .thenReturn(ReconciliationResult.pendingRetry(courierSub, "COURIER", "Keycloak unavailable"));
@@ -274,7 +274,7 @@ class StaffRoleReconciliationServiceTest {
                 UUID.randomUUID(), null, courierSub, "STF-2026-0042", StaffRole.COURIER,
                 "FIELD_LOGISTICS", "ZONE-1", StaffStatus.INACTIVE, Instant.now(), Instant.now()
         );
-        when(staffProfiles.findByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
+        when(staffProfiles.lockByKeycloakSub(courierSub)).thenReturn(Optional.of(profile));
 
         assertThatThrownBy(() -> service.suspendStaff(adminIdentity, courierSub, "SUSPEND"))
                 .isInstanceOf(IllegalStateException.class);

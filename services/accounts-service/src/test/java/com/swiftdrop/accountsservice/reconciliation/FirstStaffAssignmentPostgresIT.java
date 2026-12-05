@@ -27,6 +27,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.*;
 
 @Testcontainers
@@ -43,6 +44,7 @@ class FirstStaffAssignmentPostgresIT {
     }
 
     @Autowired FirstStaffAssignment service;
+    @Autowired StaffRoleReconciliationService lifecycle;
     @Autowired com.swiftdrop.accountsservice.grpc.AccountsInternalServiceImpl directory;
     @Autowired ReconciliationRecoveryService recovery;
     @Autowired ReconciliationAuditService audits;
@@ -180,6 +182,45 @@ class FirstStaffAssignmentPostgresIT {
         assertThat(recovery.retryReconciliation(pending.getId(), admin).outcome()).isEqualTo(ReconciliationOutcome.SUCCESS);
         assertThat(assign(StaffRole.ADMIN, null).accountProfileId()).isEqualTo(id);
         verify(identity, times(1)).grantRole(sub, "ADMIN");
+    }
+
+    @Test void suspensionWaitsForInFlightFirstGrantBeforeRevoking() throws Exception {
+        var grantConnection = new CompletableFuture<Integer>();
+        var suspensionConnection = new CompletableFuture<Integer>();
+        var allowGrant = new CountDownLatch(1);
+        doAnswer(call -> {
+            grantConnection.complete(sql.queryForObject("select pg_backend_pid()", Integer.class));
+            assertThat(allowGrant.await(20, TimeUnit.SECONDS)).isTrue();
+            direct.add("DISPATCHER");
+            return null;
+        }).when(identity).grantRole(sub, "DISPATCHER");
+        when(identity.reconcileRole(sub, "DISPATCHER", false)).thenAnswer(call -> {
+            direct.remove("DISPATCHER");
+            return ReconciliationResult.success(sub, "DISPATCHER", "Revoked");
+        });
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var assignment = executor.submit(() -> assign(StaffRole.DISPATCHER, null));
+            try {
+                int granting = grantConnection.get(10, TimeUnit.SECONDS);
+                var suspension = executor.submit(() -> tx.execute(status -> {
+                    suspensionConnection.complete(sql.queryForObject("select pg_backend_pid()", Integer.class));
+                    return lifecycle.suspendStaff(admin, sub, "End staff access");
+                }));
+                int suspending = suspensionConnection.get(10, TimeUnit.SECONDS);
+                // Wait for PostgreSQL to report actual contention, independent of thread scheduling.
+                await().atMost(10, TimeUnit.SECONDS).until(() -> Boolean.TRUE.equals(sql.queryForObject(
+                        "select ? = any(pg_blocking_pids(?))", Boolean.class, granting, suspending)));
+                verify(identity, never()).reconcileRole(sub, "DISPATCHER", false);
+                allowGrant.countDown();
+                assignment.get(10, TimeUnit.SECONDS);
+                assertThat(suspension.get(10, TimeUnit.SECONDS).outcome()).isEqualTo(ReconciliationOutcome.SUCCESS);
+            } finally {
+                allowGrant.countDown();
+            }
+        }
+        assertThat(staff.findByKeycloakSub(sub).orElseThrow().getStatus()).isEqualTo(StaffStatus.SUSPENDED);
+        assertThat(identity.getEffectiveRoles(sub)).doesNotContain("DISPATCHER");
     }
 
     @Test void identicalConcurrentRequestsReturnSameBinding() throws Exception {

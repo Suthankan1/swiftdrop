@@ -15,7 +15,6 @@ import com.swiftdrop.accountsservice.staff.StaffProvisioningException;
 import com.swiftdrop.accountsservice.staff.StaffRole;
 import com.swiftdrop.accountsservice.staff.StaffStatus;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -156,8 +155,7 @@ public class FirstStaffAssignment {
         if (audit.getOutcome() != ReconciliationOutcome.PENDING_RETRY) {
             return new ReconciliationResult(sub, role, audit.getOutcome(), "Assignment already reviewed", Instant.now());
         }
-        var profile = staff.findByKeycloakSub(sub).orElse(null);
-        if (profile != null) entities.refresh(profile, LockModeType.PESSIMISTIC_WRITE);
+        var profile = staff.lockByKeycloakSub(sub).orElse(null);
         if (profile == null || profile.getStatus() != StaffStatus.ACTIVE) {
             // Default roles are only removed after a committed active profile exists.
             if (profile != null && (!profile.getRole().name().equals(role)

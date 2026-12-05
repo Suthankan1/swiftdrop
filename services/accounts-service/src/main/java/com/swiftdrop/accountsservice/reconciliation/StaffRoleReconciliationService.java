@@ -112,7 +112,7 @@ public class StaffRoleReconciliationService {
         }
 
         // Check for existing profile (idempotency vs conflict)
-        Optional<StaffProfile> existingOpt = staffProfiles.findByKeycloakSub(effectiveSub);
+        Optional<StaffProfile> existingOpt = staffProfiles.lockByKeycloakSub(effectiveSub);
         if (existingOpt.isPresent()) {
             StaffProfile existing = existingOpt.get();
             if (existing.getRole() == command.role() && existing.getStatus() == StaffStatus.ACTIVE
@@ -189,7 +189,7 @@ public class StaffRoleReconciliationService {
             throw new IllegalArgumentException("Target subject is required");
         }
 
-        StaffProfile profile = staffProfiles.findByKeycloakSub(targetSub)
+        StaffProfile profile = staffProfiles.lockByKeycloakSub(targetSub)
                 .orElseThrow(() -> new StaffProfileNotFoundException("Staff profile not found for subject: " + targetSub));
 
         String targetRole = profile.getRole().name();
@@ -231,7 +231,7 @@ public class StaffRoleReconciliationService {
         }
         Objects.requireNonNull(targetStatus, "Target status is required");
 
-        StaffProfile profile = staffProfiles.findByKeycloakSub(targetSub)
+        StaffProfile profile = staffProfiles.lockByKeycloakSub(targetSub)
                 .orElseThrow(() -> new StaffProfileNotFoundException("Staff profile not found for subject: " + targetSub));
 
         StaffStatus statusBefore = profile.getStatus();

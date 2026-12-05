@@ -91,7 +91,7 @@ public class ReconciliationRecoveryService {
 
         try {
             // Re-read authoritative Accounts state
-            Optional<StaffProfile> staffOpt = staffRepository.findByKeycloakSub(targetSub);
+            Optional<StaffProfile> staffOpt = staffRepository.lockByKeycloakSub(targetSub);
             if (staffOpt.isPresent()) {
                 StaffProfile staff = staffOpt.get();
                 return recoverStaffReconciliation(auditId, staff, adminIdentity, nextAttempt);

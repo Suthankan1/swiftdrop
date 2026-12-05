@@ -115,7 +115,7 @@ class ReconciliationRecoveryServiceTest {
                 StaffRole.COURIER, "LOGISTICS", "ZONE-A", StaffStatus.ACTIVE,
                 Instant.now(), Instant.now()
         );
-        when(staffRepository.findByKeycloakSub(sub)).thenReturn(Optional.of(profile));
+        when(staffRepository.lockByKeycloakSub(sub)).thenReturn(Optional.of(profile));
         when(staffReconciliationService.syncStaffRole(adminIdentity, sub))
                 .thenReturn(ReconciliationResult.success(sub, "COURIER", "Synchronized"));
 
@@ -142,7 +142,7 @@ class ReconciliationRecoveryServiceTest {
                 StaffRole.COURIER, "LOGISTICS", "ZONE-A", StaffStatus.SUSPENDED,
                 Instant.now(), Instant.now()
         );
-        when(staffRepository.findByKeycloakSub(sub)).thenReturn(Optional.of(profile));
+        when(staffRepository.lockByKeycloakSub(sub)).thenReturn(Optional.of(profile));
 
         ReconciliationResult result = recoveryService.retryReconciliation(auditId, adminIdentity);
 
@@ -169,7 +169,7 @@ class ReconciliationRecoveryServiceTest {
                 UUID.randomUUID(), UUID.randomUUID(), sub, "MERCH-999",
                 "Acme Corp", MerchantStatus.SUSPENDED, Instant.now(), Instant.now()
         );
-        when(staffRepository.findByKeycloakSub(sub)).thenReturn(Optional.empty());
+        when(staffRepository.lockByKeycloakSub(sub)).thenReturn(Optional.empty());
         when(merchantRepository.findByKeycloakSub(sub)).thenReturn(Optional.of(merchant));
 
         ReconciliationResult result = recoveryService.retryReconciliation(auditId, adminIdentity);
@@ -192,7 +192,7 @@ class ReconciliationRecoveryServiceTest {
                 "Earlier error", Instant.now(), Instant.now()
         );
         when(auditService.findById(auditId)).thenReturn(Optional.of(audit));
-        when(staffRepository.findByKeycloakSub(sub)).thenReturn(Optional.empty());
+        when(staffRepository.lockByKeycloakSub(sub)).thenReturn(Optional.empty());
         when(merchantRepository.findByKeycloakSub(sub)).thenReturn(Optional.empty());
 
         ReconciliationResult result = recoveryService.retryReconciliation(auditId, adminIdentity);
@@ -219,7 +219,7 @@ class ReconciliationRecoveryServiceTest {
                 StaffRole.COURIER, "LOGISTICS", "ZONE-A", StaffStatus.ACTIVE,
                 Instant.now(), Instant.now()
         );
-        when(staffRepository.findByKeycloakSub(sub)).thenReturn(Optional.of(profile));
+        when(staffRepository.lockByKeycloakSub(sub)).thenReturn(Optional.of(profile));
         when(staffReconciliationService.syncStaffRole(adminIdentity, sub))
                 .thenThrow(new KeycloakAdminUnavailableException("Keycloak connection timeout"));
 
