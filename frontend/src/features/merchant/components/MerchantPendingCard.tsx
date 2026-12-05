@@ -38,7 +38,7 @@ export function MerchantPendingCard({
           <p className="eyebrow">Application status</p>
           <h2 id="pending-card-heading">{merchant.businessName}</h2>
         </div>
-        <span className={`badge badge-${status.toLowerCase()}`}>{status}</span>
+
       </div>
 
       <MerchantApprovalBanner rawStatus={status} />
@@ -67,37 +67,26 @@ export function MerchantPendingCard({
       {isPending && (
         <div className="pending-next-steps">
           <h3>Next Steps</h3>
-          <ol className="steps-list">
-            <li>
-              <strong>Administrative Review:</strong> Our operations team verifies your business registration against regulatory databases.
-            </li>
-            <li>
-              <strong>Approval &amp; Claim Sync:</strong> Once verified, an administrator will approve your tenant. The <code>MERCHANT</code> role will be synchronized to your account.
-            </li>
-            <li>
-              <strong>Portal Access:</strong> When approved, use the "Refresh Status" button below to update your session and unlock commercial dispatching, batch order entry, and machine API keys.
-            </li>
-          </ol>
+          <p>Your application has been received. Check status here to see when your business can book orders.</p>
         </div>
       )}
 
       {isApproved && (
         <div className="approved-callout" role="status">
-          <h3>🎉 Congratulations! Your Merchant Account is Approved.</h3>
           <p>
-            Your organization has been successfully verified. You are authorized to access commercial dispatching and machine API credentials.
+            {hasMerchantRole ? 'Open your workspace to book your first order.' : 'Refresh access to open your merchant workspace.'}
           </p>
           <div className="actions-cluster">
             {hasMerchantRole ? (
               <Link to="/merchant" className="button button-primary">
-                Open Merchant Space ↗
+                Open merchant workspace
               </Link>
             ) : (
               <Button
                 variant="primary"
                 onClick={onRefreshSession || onRefreshStatus}
               >
-                Sync Session &amp; Enter Portal ↗
+                Refresh access
               </Button>
             )}
           </div>
@@ -108,22 +97,21 @@ export function MerchantPendingCard({
         <div className="support-resolution-box">
           <h3>Need Assistance?</h3>
           <p>
-            If you need to provide supplementary legal documentation or dispute this decision, please reach out directly to the SwiftDrop Merchant Onboarding Desk at{' '}
-            <a href="mailto:support@swiftdrop.test">support@swiftdrop.test</a> with your merchant reference (<code>{merchant.id}</code>).
+            Ask your SwiftDrop administrator about this decision. Your merchant reference is <code>{merchant.id}</code>.
           </p>
         </div>
       )}
 
-      <div className="pending-actions-bar">
+      {!isApproved && <div className="pending-actions-bar">
         <Button
           variant="secondary"
           onClick={onRefreshStatus}
           isLoading={isRefreshing}
           disabled={isRefreshing}
         >
-          {isRefreshing ? 'Checking Status...' : '↻ Refresh Approval Status'}
+          {isRefreshing ? 'Checking Status...' : '↻ Check status'}
         </Button>
-      </div>
+      </div>}
     </section>
   )
 }

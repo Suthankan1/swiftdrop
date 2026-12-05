@@ -128,15 +128,11 @@ describe('AuthPages - Browser Recovery & In-Memory Routing', () => {
       expect(screen.queryByText('Protected Customer Space')).not.toBeInTheDocument()
     })
 
-    it('finishes the visible trip when the session is ready first', () => {
-      const { resolveSession, finishTrip } = renderSessionRestoration(true)
-      const loader = screen.getByRole('status')
-
+    it('opens the workspace when verification finishes during the animation', () => {
+      const { resolveSession } = renderSessionRestoration(true)
+      expect(screen.getByRole('status')).toHaveTextContent('Checking session')
       resolveSession()
-      expect(screen.getByRole('status')).toBe(loader)
-      expect(screen.queryByText('Merchant workspace')).not.toBeInTheDocument()
-
-      finishTrip()
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
       expect(screen.getByText('Merchant workspace')).toBeInTheDocument()
     })
 
@@ -163,7 +159,7 @@ describe('AuthPages - Browser Recovery & In-Memory Routing', () => {
       try {
         const { resolveSession } = renderSessionRestoration(true)
         resolveSession()
-        expect(screen.queryByText('Merchant workspace')).not.toBeInTheDocument()
+        expect(screen.getByText('Merchant workspace')).toBeInTheDocument()
 
         act(() => vi.advanceTimersByTime(6_000))
         expect(screen.getByText('Merchant workspace')).toBeInTheDocument()
@@ -347,7 +343,7 @@ describe('AuthPages - Browser Recovery & In-Memory Routing', () => {
       )
 
       expect(screen.getByRole('status')).toHaveTextContent(/Role Assignment Pending/)
-      expect(screen.getByText(/no workspace roles/i)).toBeInTheDocument()
+      expect(screen.getByText(/ask your administrator/i)).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: /space|portal|workspace|console/i })).not.toBeInTheDocument()
     })

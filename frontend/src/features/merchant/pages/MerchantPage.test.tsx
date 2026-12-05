@@ -164,8 +164,8 @@ describe('Merchant role landing and approval-state UI', () => {
     expect(screen.getByText('Registration Rejected')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Application not approved' })).toBeInTheDocument()
     expect(screen.getByText(/your merchant registration could not be approved/i)).toBeInTheDocument()
-    const mailLink = screen.getByRole('link', { name: 'support@swiftdrop.test' })
-    expect(mailLink).toHaveAttribute('href', 'mailto:support@swiftdrop.test')
+    expect(screen.getAllByText(/ask your SwiftDrop administrator/i).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('link', { name: 'support@swiftdrop.test' })).not.toBeInTheDocument()
   })
 
   it('treats synonymous DENIED status as rejected with available next steps', async () => {

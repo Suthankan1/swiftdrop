@@ -1,3 +1,4 @@
+import { focusTaskHeading } from '../../../components/ui/focusTaskHeading'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Button } from '../../../components/ui/Button'
@@ -30,7 +31,7 @@ export function FirstStaffAssignment({ user, api, scope, refreshUser, close }: {
   const label = user.fullName || user.email || user.profileId
   const unresolved = history.data?.find(entry => entry.outcome === 'PENDING_RETRY')
   return <section className="card" aria-label="Assign staff role">
-    <h3>{canAssign ? 'Assign staff role to' : 'Assignment history for'} {label}</h3>
+    <h3 tabIndex={-1} ref={focusTaskHeading}>{canAssign ? 'Assign staff role to' : 'Assignment history for'} {label}</h3>
     {user.email && user.email !== label && <p>{user.email}</p>}
     {command.feedback?.kind && ['unavailable', 'invalid-response', 'pending', 'unconfirmed'].includes(command.feedback.kind) &&
       <h4>Assignment unconfirmed</h4>}
@@ -42,6 +43,7 @@ export function FirstStaffAssignment({ user, api, scope, refreshUser, close }: {
         }}>
           <option value="">Choose a role</option>{staffRoles.map(item => <option key={item}>{item}</option>)}
         </select></label>
+        {role && <p>{{ COURIER: 'Handles assigned deliveries.', DISPATCHER: 'Assigns parcels to couriers.', ADMIN: 'Manages staff, merchants, prices, and reports.' }[role]}</p>}
         {role === 'COURIER' && <CourierZones api={api} scope={scope} value={zone} change={setZone} />}
         <Button variant="primary" disabled={!role || !history.isSuccess || history.isFetching || !!unresolved}
           onClick={() => setReview(true)}>Review assignment</Button>
@@ -57,7 +59,7 @@ export function FirstStaffAssignment({ user, api, scope, refreshUser, close }: {
         signal => api.assign(user, role, zone || null, signal),
         id => navigate(`/admin/staff/${id}`), () => setReview(false))}>
       <p>{label} will receive <strong>{role}</strong> access.{role === 'COURIER' && ` Zone: ${zone || 'Unassigned'}.`}</p>
-      <p>This removes customer access inherited from the default role bundle. Separately granted customer access is preserved. The user may need to sign in again.</p>
+      <p>This switches their account from default customer access to staff access. Any separately granted customer access stays. Ask them to sign out and sign back in.</p>
     </StaffConfirmation>}
     {recover && <StaffConfirmation title="Reconcile this assignment?" pending={command.pending}
       onCancel={() => setRecover(null)} onConfirm={() => void command.run(

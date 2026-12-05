@@ -96,7 +96,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
     it('renders public tracking page for anonymous users without requiring sign-in', () => {
       renderPublicTracking('/tracking')
 
-      expect(screen.getByRole('heading', { name: /track your shipment/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /track a parcel/i })).toBeInTheDocument()
       expect(screen.getByRole('search')).toBeInTheDocument()
       expect(screen.getByPlaceholderText(/e\.g\. SWD-20261023-A1B2C3/i)).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /track parcel/i })).toBeInTheDocument()
@@ -107,7 +107,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
     it('shows descriptive text without claiming real-time or live updates', () => {
       renderPublicTracking('/tracking')
 
-      const description = screen.getByText(/latest available delivery milestones/i)
+      const description = screen.getByText(/where your parcel is/i)
       expect(description).toBeInTheDocument()
       // Must not claim real-time continuous updates from REST snapshots
       expect(screen.queryByText(/real-time/i)).not.toBeInTheDocument()
@@ -116,7 +116,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
     it('has accessible input with programmatic label', () => {
       renderPublicTracking('/tracking')
 
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       expect(input).toBeInTheDocument()
       expect(input).toHaveAttribute('autocomplete', 'off')
       expect(input).toHaveAttribute('maxlength', '32')
@@ -128,7 +128,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
       const user = userEvent.setup()
       renderPublicTracking('/tracking')
 
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       await user.type(input, 'SWD-20261023-A1B2C3')
 
       expect(input).toHaveValue('SWD-20261023-A1B2C3')
@@ -145,7 +145,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
 
       renderPublicTracking('/tracking')
 
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       await user.type(input, 'SWD-20261023-A1B2C3{Enter}')
 
       await waitFor(() => {
@@ -164,7 +164,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
 
       renderPublicTracking('/tracking')
 
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       const submitBtn = screen.getByRole('button', { name: /track parcel/i })
 
       await user.type(input, 'SWD-20261023-A1B2C3')
@@ -188,7 +188,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
 
       renderPublicTracking('/tracking')
 
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       await user.type(input, '  swd-20261023-a1b2c3  ')
       await user.click(screen.getByRole('button', { name: /track parcel/i }))
 
@@ -330,6 +330,14 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
   })
 
   describe('timeline rendering', () => {
+    it('marks only recorded steps when a parcel fails before pickup', async () => {
+      mockFetch.mockResolvedValueOnce(Response.json({ ...testTrackingResponse, currentStatus: 'FAILED',
+        timeline: [testTrackingResponse.timeline[0], { status: 'FAILED', occurredAt: '2026-10-23T11:00:00Z' }] }))
+      renderPublicTracking('/tracking/SWD-20261023-A1B2C3')
+      const steps = within(await screen.findByRole('list', { name: 'Delivery progress' })).getAllByRole('listitem')
+      expect(steps.map(step => step.dataset.reached)).toEqual(['true', 'false', 'false', 'false', 'true'])
+      expect(steps[4]).toHaveAttribute('aria-current', 'step')
+    })
     it('renders approved milestones in timeline', async () => {
       mockFetch.mockResolvedValueOnce(
         new Response(JSON.stringify(testTrackingResponse), {
@@ -341,7 +349,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
       renderPublicTracking('/tracking/SWD-20261023-A1B2C3')
 
       await waitFor(() => {
-        expect(screen.getByText('Transit Milestones')).toBeInTheDocument()
+        expect(screen.getByText('Delivery history')).toBeInTheDocument()
         expect(screen.getByText('📍 Western Province Transit Hub')).toBeInTheDocument()
       })
 
@@ -493,7 +501,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
       const user = userEvent.setup()
       renderPublicTracking('/tracking')
 
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       await user.type(input, '   ')
       await user.click(screen.getByRole('button', { name: /track parcel/i }))
 
@@ -507,7 +515,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
       const user = userEvent.setup()
       renderPublicTracking('/tracking')
 
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       await user.type(input, 'INVALID-FORMAT')
       await user.click(screen.getByRole('button', { name: /track parcel/i }))
 
@@ -521,7 +529,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
       const user = userEvent.setup()
       renderPublicTracking('/tracking')
 
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       await user.type(input, 'SWD-20261023-A1B2C3TOOLONG')
       await user.click(screen.getByRole('button', { name: /track parcel/i }))
 
@@ -670,7 +678,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
       await new Promise((resolve) => setTimeout(resolve, 200))
       // The component should either still be loading or have no error
       // We just verify it doesn't crash
-      expect(screen.getByRole('heading', { name: /track your shipment/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /track a parcel/i })).toBeInTheDocument()
     })
   })
 
@@ -930,9 +938,9 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
       renderPublicTracking('/tracking')
 
       const h1 = screen.getByRole('heading', { level: 1 })
-      expect(h1).toHaveTextContent(/track your shipment/i)
+      expect(h1).toHaveTextContent(/track a parcel/i)
 
-      const h2 = screen.getByRole('heading', { level: 2, name: /shipment reference lookup/i })
+      const h2 = screen.getByRole('heading', { level: 2, name: /find your parcel/i })
       expect(h2).toBeInTheDocument()
     })
 
@@ -973,7 +981,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
       const user = userEvent.setup()
       renderPublicTracking('/tracking')
 
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       await user.type(input, 'INVALID')
       await user.click(screen.getByRole('button', { name: /track parcel/i }))
 
@@ -1070,7 +1078,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
       })
 
       // Navigate to second tracking number
-      const input = screen.getByRole('textbox', { name: /tracking reference/i })
+      const input = screen.getByRole('textbox', { name: /tracking number/i })
       await user.clear(input)
       await user.type(input, 'SWD-20261023-BBBB')
       await user.click(screen.getByRole('button', { name: /track parcel/i }))
@@ -1126,7 +1134,7 @@ describe('Public Redacted Parcel Tracking (Issue #133 / N10-WF06)', () => {
 
       // Assert Live chip appears
       await waitFor(() => {
-        expect(screen.getByText('● Live')).toBeInTheDocument()
+        expect(screen.getByText('● Live updates on')).toBeInTheDocument()
       })
 
       // Assert updated status and new milestone checkpoint are rendered

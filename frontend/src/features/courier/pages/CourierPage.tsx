@@ -76,13 +76,7 @@ export function CourierPage({
     <div className="page-container courier-page">
       <header className="page-heading">
         <p className="eyebrow">Courier space</p>
-        <h1>
-          Ready for your next route.
-          <br />
-          <span className="page-heading-subtitle" style={{ fontSize: '0.85em', fontWeight: 600, color: 'var(--color-teal)' }}>
-            Courier Operations Dashboard
-          </span>
-        </h1>
+        <h1>My deliveries</h1>
         <p className="muted">
           Your assigned parcels, stage updates and proof of delivery in one place.
         </p>
@@ -108,21 +102,6 @@ export function CourierPage({
               </Button>
             </div>
           )}
-          <CourierDashboardSummary
-            key={`summary-${subject}`}
-            apiOverride={summaryApiOverride}
-            refreshToken={summaryRefresh}
-            onOpenActive={() => { setWorkspace('active'); setSelectedHistoryParcelId(null) }}
-            onOpenHistory={(status) => {
-              setHistoryStatus(status)
-              setHistoryState({ status: status ?? '', todayOnly: status !== undefined, page: 0 })
-              setHistoryNavigationRevision((value) => value + 1)
-              setWorkspace('history')
-              setSelectedParcelId(null)
-              setSelectedHistoryParcelId(null)
-            }}
-          />
-
           {workspace === 'active' && selectedParcelId ? (
             <CourierParcelDetails
               key={`parcel-${subject}-${selectedParcelId}`}
@@ -176,6 +155,21 @@ export function CourierPage({
               onSelectParcel={(id) => setSelectedHistoryParcelId(id)}
             />
           )}
+          <CourierDashboardSummary
+            key={`summary-${subject}`}
+            apiOverride={summaryApiOverride}
+            refreshToken={summaryRefresh}
+            onOpenActive={() => { setWorkspace('active'); setSelectedHistoryParcelId(null) }}
+            onOpenHistory={(status) => {
+              setHistoryStatus(status)
+              setHistoryState({ status: status ?? '', todayOnly: status !== undefined, page: 0 })
+              setHistoryNavigationRevision((value) => value + 1)
+              setWorkspace('history')
+              setSelectedParcelId(null)
+              setSelectedHistoryParcelId(null)
+            }}
+          />
+
         </section>
       )}
 
@@ -213,7 +207,7 @@ export function CourierPage({
 
       {/* Secondary section for operational couriers: profile information moved below operations */}
       {isOperationalCourier && (
-        <section className="profile-section secondary-section" aria-label="Courier Profile & Staff Information" style={{ marginTop: '2.5rem' }}>
+        <details className="profile-section secondary-section" aria-label="Courier Profile & Staff Information" style={{ marginTop: '2.5rem' }}><summary>Courier profile</summary>
           <div className="section-heading-row" style={{ marginBottom: '1rem' }}>
             <div>
               <p className="eyebrow">Staff Account</p>
@@ -248,7 +242,7 @@ export function CourierPage({
               )}
             </aside>
           </div>
-        </section>
+        </details>
       )}
     </div>
   )

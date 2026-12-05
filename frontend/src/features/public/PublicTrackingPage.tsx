@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import { createDeliveryApi, DeliveryError, isValidTrackingNumber } from '../customer/api/delivery'
 import type { PublicTrackingResponse } from '../customer/api/deliveryContracts'
-import { formatDateTime, getStatusPresentation } from '../customer/components/customerUiUtils'
+import { formatDateTime, getStatusPresentation, LIFECYCLE_STEPS } from '../customer/components/customerUiUtils'
 import { usePublicTrackingStream } from '../customer/hooks/usePublicTrackingStream'
 
 function safeDateTime(isoString: string): string {
@@ -34,10 +34,13 @@ function PublicTrackingView({ routeTrackingNumber }: { routeTrackingNumber?: str
   const [searchInput, setSearchInput] = useState(routeTrackingNumber || '')
   const [prevRouteTrackingNumber, setPrevRouteTrackingNumber] = useState(routeTrackingNumber)
   const [formError, setFormError] = useState<string | null>(null)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [copied, setCopied] = useState(false)
 
   if (routeTrackingNumber !== prevRouteTrackingNumber) {
     setPrevRouteTrackingNumber(routeTrackingNumber)
+    setCopyFailed(false)
+    setCopied(false)
     setSearchInput(routeTrackingNumber || '')
     setFormError(null)
   }
@@ -102,11 +105,13 @@ function PublicTrackingView({ routeTrackingNumber }: { routeTrackingNumber?: str
   }
 
   async function handleCopy(text: string) {
+    setCopyFailed(false)
     try {
       await navigator.clipboard.writeText(text)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
+      setCopyFailed(true)
       setCopied(false)
     }
   }
@@ -123,30 +128,32 @@ function PublicTrackingView({ routeTrackingNumber }: { routeTrackingNumber?: str
 
   const tracking: PublicTrackingResponse | undefined = streamTracking ?? trackingQuery.data
   const activeStatus = tracking?.currentStatus || 'CREATED'
+  const latestEvent = tracking?.timeline.reduce<string | undefined>((latest, event) =>
+    Number.isFinite(Date.parse(event.occurredAt)) && (!latest || Date.parse(event.occurredAt) > Date.parse(latest)) ? event.occurredAt : latest, undefined)
   const presentation = getStatusPresentation(activeStatus)
 
   return (
     <div className="page-container public-tracking-page">
       <header className="page-heading">
         <p className="eyebrow">Public parcel tracking</p>
-        <h1>Track Your Shipment.</h1>
+        <h1>Track a parcel</h1>
         <p className="muted">
-          View the latest available delivery milestones and coarse transit updates without login.
+          See where your parcel is in its delivery journey.
         </p>
       </header>
 
       {/* Tracking Search Input Card */}
       <section className="card tracking-lookup-card" aria-labelledby="public-lookup-heading">
         <div className="lookup-header">
-          <h2 id="public-lookup-heading">Shipment Reference Lookup</h2>
+          <h2 id="public-lookup-heading">Find your parcel</h2>
           <p className="muted small-note">
             Enter your SwiftDrop tracking number (format: SWD-YYYYMMDD-XXXX).
           </p>
         </div>
         <form onSubmit={handleSearchSubmit} className="lookup-form" role="search" noValidate>
           <div className="lookup-input-group">
-            <label htmlFor="tracking-lookup-input" className="sr-only">
-              Tracking reference
+            <label htmlFor="tracking-lookup-input" className="field-label">
+              Tracking number
             </label>
             <input
               id="tracking-lookup-input"
@@ -158,7 +165,7 @@ function PublicTrackingView({ routeTrackingNumber }: { routeTrackingNumber?: str
                 setSearchInput(e.target.value)
                 if (formError) setFormError(null)
               }}
-              aria-label="Tracking reference"
+              aria-label="Tracking number"
               aria-invalid={formError ? 'true' : 'false'}
               aria-describedby={formError ? 'tracking-lookup-error' : undefined}
               autoComplete="off"
@@ -250,7 +257,7 @@ function PublicTrackingView({ routeTrackingNumber }: { routeTrackingNumber?: str
                 </Badge>
                 {streamState.status === 'connected' && (
                   <span className="live-stream-chip" title="Live stream active" aria-label="Live updates active">
-                    ● Live
+                    ● Live updates on
                   </span>
                 )}
                 {streamState.status === 'reconnecting' && (
@@ -258,18 +265,21 @@ function PublicTrackingView({ routeTrackingNumber }: { routeTrackingNumber?: str
                     Reconnecting...
                   </span>
                 )}
+                {!streamState.isOffline && ['disconnected', 'error'].includes(streamState.status) && <span>Last known update</span>}
                 {streamState.isOffline && (
                   <span className="live-stream-chip offline" title="Network offline">
-                    Offline
+                    Last known update · Offline
                   </span>
                 )}
               </div>
               <h2 id="tracking-details-heading" className="monospace tracking-number-heading">
                 {tracking.trackingNumber}
               </h2>
+              {latestEvent && <p>Latest update · <time dateTime={latestEvent}>{safeDateTime(latestEvent)}</time></p>}
               <p className="muted banner-description">{presentation.description}</p>
             </div>
 
+            {copyFailed && <p role="status">Select the tracking number and copy it manually.</p>}
             <div className="tracking-status-banner-actions">
               <Button
                 type="button"
@@ -295,15 +305,24 @@ function PublicTrackingView({ routeTrackingNumber }: { routeTrackingNumber?: str
             </div>
           </div>
 
+          <ol className="delivery-progress" aria-label="Delivery progress">
+            {(tracking.currentStatus === 'FAILED' ? [...LIFECYCLE_STEPS.slice(0, -1), 'FAILED'] : LIFECYCLE_STEPS).map(stage => {
+              const reached = tracking.currentStatus === stage || tracking.timeline.some(event => event.status === stage)
+              return <li key={stage} data-reached={reached} aria-current={tracking.currentStatus === stage ? 'step' : undefined}>
+                {reached && <span aria-hidden="true">✓ </span>}{getStatusPresentation(stage).label}
+                <span className="visually-hidden">{reached ? ' recorded' : ' not recorded'}</span>
+              </li>
+            })}
+          </ol>
           {/* Transit Route Summary */}
           {(tracking.originCity || tracking.destinationCity) && (
             <div className="tracking-meta-strip" style={{ marginTop: '16px' }}>
               <div>
-                <span className="meta-label">Origin Hub</span>
+                <span className="meta-label">From</span>
                 <strong className="meta-value">{tracking.originCity || 'Not available'}</strong>
               </div>
               <div>
-                <span className="meta-label">Destination</span>
+                <span className="meta-label">To</span>
                 <strong className="meta-value">{tracking.destinationCity || 'Not available'}</strong>
               </div>
             </div>
@@ -311,7 +330,7 @@ function PublicTrackingView({ routeTrackingNumber }: { routeTrackingNumber?: str
 
           {/* Chronological Milestone Timeline */}
           <div className="card tracking-card" style={{ marginTop: '16px' }}>
-            <h3>Transit Milestones</h3>
+            <h3>Delivery history</h3>
             {tracking.timeline.length === 0 ? (
               <p className="muted text-sm empty-timeline-notice">
                 No milestone checkpoints recorded yet for this shipment.

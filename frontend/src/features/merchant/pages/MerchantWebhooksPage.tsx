@@ -137,6 +137,7 @@ export function MerchantWebhooksPage() {
     <div className="page-container merchant-page merchant-webhooks-page">
       <header className="page-heading">
         <h1>Webhooks</h1>
+        <p>Use this when connecting your store software. You can book orders manually or upload a file without setting this up.</p>
         <p className="muted">Send delivery updates to your store software.</p>
       </header>
 

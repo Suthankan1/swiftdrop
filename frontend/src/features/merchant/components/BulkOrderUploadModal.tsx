@@ -14,6 +14,7 @@ import {
 } from '../api/merchantBooking'
 
 export interface BulkOrderUploadModalProps {
+  zones?: readonly { zoneCode: string; name: string }[]
   isOpen: boolean
   onClose: () => void
   onImportComplete?: (count: number) => void
@@ -23,7 +24,7 @@ export interface BulkOrderUploadModalProps {
 
 type RowOutcome = { state: 'booked'; trackingNumber: string } | { state: 'failed' | 'unknown'; message: string }
 
-export function BulkOrderUploadModal({ isOpen, onClose, onImportComplete, bookingApis }: BulkOrderUploadModalProps) {
+export function BulkOrderUploadModal({ isOpen, onClose, onImportComplete, bookingApis, zones }: BulkOrderUploadModalProps) {
   const auth = useContext(AuthContext)
   const getAccessToken = auth?.getAccessToken
   const apis = useMemo(() => bookingApis ?? {
@@ -41,6 +42,8 @@ export function BulkOrderUploadModal({ isOpen, onClose, onImportComplete, bookin
   const attempts = useRef(new Map<string, BookingAttempt>())
   const cancelled = useRef(false)
   const busy = useRef(false)
+  const batch = useRef<AbortController | null>(null)
+  useEffect(() => () => batch.current?.abort(), [])
   const selection = useRef(0)
   const panel = useRef<HTMLDivElement>(null)
 
@@ -99,6 +102,8 @@ export function BulkOrderUploadModal({ isOpen, onClose, onImportComplete, bookin
     busy.current = true
     cancelled.current = false
     setImporting(true)
+    const controller = new AbortController()
+    batch.current = controller
     let booked = 0
     for (const [position, row] of pendingRows.entries()) {
       if (cancelled.current) break
@@ -107,10 +112,12 @@ export function BulkOrderUploadModal({ isOpen, onClose, onImportComplete, bookin
       const attempt = attempts.current.get(orderKey) ?? newBookingAttempt()
       attempts.current.set(orderKey, attempt)
       try {
-        const parcel = await bookMerchantOrder(apis, row.order, attempt)
+        const parcel = await bookMerchantOrder(apis, row.order, attempt, controller.signal)
+        controller.signal.throwIfAborted()
         booked++
         setOutcomes((current) => ({ ...current, [row.rowNumber]: { state: 'booked', trackingNumber: parcel.trackingNumber } }))
       } catch (error) {
+        if (controller.signal.aborted) break
         const definite = error instanceof DeliveryError && ['validation-error', 'forbidden', 'expired'].includes(error.kind)
         if (definite) attempts.current.delete(orderKey) // fresh quote only after a definite rejection
         const message = error instanceof Error && error.message ? error.message : 'Booking failed.'
@@ -121,6 +128,8 @@ export function BulkOrderUploadModal({ isOpen, onClose, onImportComplete, bookin
         if (error instanceof DeliveryError && error.kind === 'auth-required') break
       }
     }
+    batch.current = null
+    if (controller.signal.aborted) return
     setImporting(false)
     busy.current = false
     setProgress(null)
@@ -180,8 +189,17 @@ export function BulkOrderUploadModal({ isOpen, onClose, onImportComplete, bookin
         </div>
 
         <p className="muted" style={{ margin: '8px 0 16px 0', fontSize: '0.9rem' }}>
-          Upload a CSV in the template format. Each valid row is priced by Pricing and booked as a merchant order; you can review rows before importing.
+          Download the template, fill in your orders, then upload the file. Review the rows before booking.
         </p>
+
+        <div className="table-actions">
+          <details><summary>Delivery area codes for your file</summary>
+            {zones?.length ? <ul>{zones.map(zone => <li key={zone.zoneCode}>{zone.name} · {zone.zoneCode}</li>)}</ul> : <p>Delivery area codes are currently unavailable.</p>}
+          </details>
+          <Button type="button" variant="ghost" size="sm" onClick={handleDownloadSample}>
+            📥 Download Sample Template
+          </Button>
+        </div>
 
         {fileError && (
           <div className="feedback-banner is-error" role="alert" style={{ marginBottom: '16px' }}>
@@ -304,10 +322,6 @@ export function BulkOrderUploadModal({ isOpen, onClose, onImportComplete, bookin
         )}
 
         <div className="merchant-modal-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '24px' }}>
-          <Button type="button" variant="ghost" size="sm" onClick={handleDownloadSample}>
-            📥 Download Sample Template
-          </Button>
-
           <div style={{ display: 'flex', gap: '8px' }}>
             <Button type="button" variant="secondary" onClick={() => { cancelled.current = true; onClose() }}>
               {importing ? 'Stop after current order' : 'Cancel'}

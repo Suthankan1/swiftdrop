@@ -1,4 +1,7 @@
-import { useMemo } from 'react'
+import { CustomerTrackingModal } from './CustomerTrackingModal'
+import { createDeliveryApi } from '../api/delivery'
+import { useReceiptDownload } from '../hooks/useReceiptDownload'
+import { useMemo, useState } from 'react'
 import { Link, useInRouterContext } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '../../../auth/context'
@@ -20,6 +23,9 @@ export interface CustomerDashboardCardsProps {
 
 export function CustomerDashboardCards({ apiOverride, apiOptions }: CustomerDashboardCardsProps) {
   const auth = useAuth()
+  const [selected, setSelected] = useState<{ parcelId: string; trackingNumber: string } | null>(null)
+  const deliveryApi = useMemo(() => createDeliveryApi({ getAccessToken: auth.getAccessToken }), [auth.getAccessToken])
+  const { handleDownloadReceipt, receiptFeedback, downloadingParcelId } = useReceiptDownload(deliveryApi)
   const inRouter = useInRouterContext()
   const subject = auth.snapshot.status === 'authenticated' ? auth.snapshot.subject : ''
   const isCustomer = auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('CUSTOMER')
@@ -188,11 +194,11 @@ export function CustomerDashboardCards({ apiOverride, apiOptions }: CustomerDash
                 <div style={{ marginTop: '12px' }}>
                   {inRouter ? (
                     <Link to="/customer/quote" className="button button-primary">
-                      Request a quote &amp; book
+                      Send a parcel
                     </Link>
                   ) : (
                     <a href="/customer/quote" className="button button-primary">
-                      Request a quote &amp; book
+                      Send a parcel
                     </a>
                   )}
                 </div>
@@ -214,8 +220,6 @@ export function CustomerDashboardCards({ apiOverride, apiOptions }: CustomerDash
                   <tbody>
                     {data.recentParcels.map((parcel) => {
                       const presentation = getStatusPresentation(parcel.currentStatus)
-                      const isCompleted = parcel.currentStatus === 'DELIVERED' || parcel.currentStatus === 'FAILED'
-                      const targetPath = isCompleted ? '/customer/completed' : '/customer/active'
                       return (
                         <tr key={parcel.parcelId}>
                           <th scope="row" style={{ fontFamily: 'monospace' }}>
@@ -230,25 +234,8 @@ export function CustomerDashboardCards({ apiOverride, apiOptions }: CustomerDash
                             <time dateTime={parcel.createdAt}>{formatDateTime(parcel.createdAt)}</time>
                           </td>
                           <td data-label="Action">
-                            {inRouter ? (
-                              <Link
-                                to={targetPath}
-                                className="button button-secondary"
-                                style={{ fontSize: '12px', padding: '4px 8px' }}
-                                aria-label={`View details for ${parcel.trackingNumber}`}
-                              >
-                                View
-                              </Link>
-                            ) : (
-                              <a
-                                href={targetPath}
-                                className="button button-secondary"
-                                style={{ fontSize: '12px', padding: '4px 8px' }}
-                                aria-label={`View details for ${parcel.trackingNumber}`}
-                              >
-                                View
-                              </a>
-                            )}
+                            <Button type="button" variant="secondary" size="sm" onClick={() => setSelected(parcel)}
+                              aria-label={`View details for ${parcel.trackingNumber}`}>View delivery</Button>
                           </td>
                         </tr>
                       )
@@ -260,6 +247,11 @@ export function CustomerDashboardCards({ apiOverride, apiOptions }: CustomerDash
           </div>
         </>
       )}
+      {receiptFeedback && (!selected || receiptFeedback.type === 'success') && <p role={receiptFeedback.type === 'error' ? 'alert' : 'status'}>{receiptFeedback.message}</p>}
+      {selected && <CustomerTrackingModal isOpen parcelId={selected.parcelId} trackingNumber={selected.trackingNumber}
+        onClose={() => setSelected(null)} deliveryApi={deliveryApi} onDownloadReceipt={handleDownloadReceipt}
+        receiptError={receiptFeedback?.type === 'error' ? receiptFeedback.message : undefined}
+        isDownloadingReceipt={downloadingParcelId === selected.parcelId} />}
     </section>
   )
 }

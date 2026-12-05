@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
 import { SparkleIcon } from '../../components/ui/icons'
-import { createDeliveryApi, isValidTrackingNumber } from '../customer/api/delivery'
+import { createDeliveryApi, DeliveryError, isValidTrackingNumber } from '../customer/api/delivery'
 import type { PublicTrackingResponse } from '../customer/api/deliveryContracts'
 import { createPricingApi } from '../customer/api/pricing'
 import type { QuoteResponse, ZoneItem } from '../customer/api/pricingContracts'
@@ -23,8 +23,8 @@ export interface AssistantMessage {
 }
 
 const INITIAL_PROMPTS = [
-  'Track parcel SWD-20261026-A1B2C3',
-  'Calculate 2.5kg quote from ZONE_1 to ZONE_2',
+  'Track my parcel',
+  'Get a delivery price',
   'What delivery zones do you cover?',
   'How do I register as a Merchant?',
 ]
@@ -60,6 +60,9 @@ async function processQuery(query: string): Promise<AssistantMessage> {
 
   // 1. Tool execution: Track Parcel
   // Look for SWD tracking pattern or explicit track commands
+  if (/^track( my)? parcel$/i.test(query.trim())) {
+    return { id: `msg-${Date.now()}`, sender: 'assistant', text: 'Enter the tracking number from your booking confirmation.', timestamp: now }
+  }
   const trackingMatch = query.match(/SWD-\d{8}-[A-Za-z0-9]+/i) || query.match(/TRK-[A-Za-z0-9-]+/i)
   if (trackingMatch || lower.startsWith('track')) {
     const trackingNumber = (trackingMatch ? trackingMatch[0] : query.replace(/^track\s+/i, '')).trim().toUpperCase()
@@ -69,7 +72,7 @@ async function processQuery(query: string): Promise<AssistantMessage> {
         sender: 'assistant',
         text: `"${trackingNumber}" does not appear to match the standard SwiftDrop format (e.g. SWD-YYYYMMDD-XXXX). Please check your reference code.`,
         timestamp: now,
-        suggestedPrompts: ['Track parcel SWD-20261026-A1B2C3', 'Calculate 2.5kg quote from ZONE_1 to ZONE_2'],
+        suggestedPrompts: ['Track my parcel', 'Get a delivery price'],
       }
     }
 
@@ -81,15 +84,17 @@ async function processQuery(query: string): Promise<AssistantMessage> {
         text: `Here is the latest status for parcel **${trackingData.trackingNumber}**:`,
         timestamp: now,
         trackingData,
-        suggestedPrompts: ['What delivery zones do you cover?', 'Calculate 2.5kg quote from ZONE_1 to ZONE_2'],
+        suggestedPrompts: ['What delivery zones do you cover?', 'Get a delivery price'],
       }
-    } catch {
+    } catch (error) {
       return {
         id: `msg-${Date.now()}`,
         sender: 'assistant',
-        text: `Parcel **${trackingNumber}** could not be found in Delivery Operations. Ensure the parcel has been booked and dispatched.`,
+        text: error instanceof DeliveryError && error.kind === 'not-found'
+          ? `Parcel **${trackingNumber}** could not be found. Check the tracking number.`
+          : 'Tracking is unavailable right now. Please try again.',
         timestamp: now,
-        suggestedPrompts: ['Calculate 2.5kg quote from ZONE_1 to ZONE_2', 'What delivery zones do you cover?'],
+        suggestedPrompts: ['Get a delivery price', 'What delivery zones do you cover?'],
       }
     }
   }
@@ -97,26 +102,23 @@ async function processQuery(query: string): Promise<AssistantMessage> {
   // 2. Tool execution: Calculate Rate Quote
   if (lower.includes('quote') || lower.includes('rate') || lower.includes('price') || lower.includes('cost') || lower.includes('fee')) {
     const weightMatch = query.match(/(\d+(?:\.\d+)?)\s*(?:kg|kilos?)/i)
-    const weight = weightMatch && weightMatch[1] ? parseFloat(weightMatch[1]) : 2.5
-
-    let pickupZone = 'ZONE_1'
-    let dropoffZone = 'ZONE_2'
-    const zoneMatches = query.match(/ZONE_[1-5]/gi)
-    if (zoneMatches && zoneMatches.length >= 2) {
-      pickupZone = (zoneMatches[0] ?? 'ZONE_1').toUpperCase()
-      dropoffZone = (zoneMatches[1] ?? 'ZONE_2').toUpperCase()
-    } else if (zoneMatches && zoneMatches.length === 1) {
-      dropoffZone = (zoneMatches[0] ?? 'ZONE_2').toUpperCase()
+    const zones = query.match(/\bfrom\s+([A-Z][A-Z0-9_-]{0,31})\s+to\s+([A-Z][A-Z0-9_-]{0,31})\b/i)?.slice(1)
+    const dimensions = query.match(/(?<![\d.-])(\d+)\s*[x×]\s*(\d+)\s*[x×]\s*(\d+)\s*cm/i)
+    if (!weightMatch?.[1] || !zones?.[0] || !zones[1] || !dimensions) {
+      return { id: `msg-${Date.now()}`, sender: 'assistant', timestamp: now,
+        text: 'To get a price, enter the pickup and delivery area codes, weight in kg, and length × width × height in cm. You can also use Send a parcel to choose areas by name.',
+        suggestedPrompts: ['What delivery zones do you cover?'] }
     }
-
+    const weight = Number(weightMatch[1])
+    const [pickupZone, dropoffZone] = [zones[0].toUpperCase(), zones[1].toUpperCase()] as const
     try {
       const quote = await pricingClient.calculateQuote({
         pickupZone,
         dropoffZone,
         weightKg: weight,
-        lengthCm: 25,
-        widthCm: 20,
-        heightCm: 15,
+        lengthCm: Number(dimensions[1]),
+        widthCm: Number(dimensions[2]),
+        heightCm: Number(dimensions[3]),
       })
 
       return {
@@ -127,14 +129,14 @@ async function processQuery(query: string): Promise<AssistantMessage> {
         quoteData: quote,
         suggestedPrompts: [
           'What delivery zones do you cover?',
-          'Track parcel SWD-20261026-A1B2C3',
+          'Track my parcel',
         ],
       }
     } catch {
       return {
         id: `msg-${Date.now()}`,
         sender: 'assistant',
-        text: 'Unable to calculate quote. Make sure zones are between ZONE_1 and ZONE_5 and weight is positive.',
+        text: 'Unable to calculate quote. Check the delivery areas, weight, and dimensions, then try again.',
         timestamp: now,
         suggestedPrompts: ['What delivery zones do you cover?'],
       }
@@ -152,8 +154,8 @@ async function processQuery(query: string): Promise<AssistantMessage> {
         timestamp: now,
         zonesData: zoneList.zones,
         suggestedPrompts: [
-          'Calculate 2.5kg quote from ZONE_1 to ZONE_2',
-          'Track parcel SWD-20261026-A1B2C3',
+          'Get a delivery price',
+          'Track my parcel',
         ],
       }
     } catch {
@@ -174,7 +176,7 @@ async function processQuery(query: string): Promise<AssistantMessage> {
       text: 'Commercial merchants can enroll for self-service verification at **/merchant/enroll**. Once approved by platform administrators, you unlock bulk CSV order uploads, real-time webhook subscriptions, and scoped machine credentials (REST/gRPC).',
       timestamp: now,
       suggestedPrompts: [
-        'Calculate 2.5kg quote from ZONE_1 to ZONE_2',
+        'Get a delivery price',
         'What delivery zones do you cover?',
       ],
     }
@@ -185,10 +187,10 @@ async function processQuery(query: string): Promise<AssistantMessage> {
     return {
       id: `msg-${Date.now()}`,
       sender: 'assistant',
-      text: 'Couriers receive assigned parcel rosters from dispatchers. At the customer doorstep, couriers capture recipient signatures and a photo as proof of delivery, which generates SHA-256 integrity hashes and official PDF delivery receipts.',
+      text: 'Open your assigned delivery, add the delivery photo, and wait for it to be saved. Then mark the parcel delivered.',
       timestamp: now,
       suggestedPrompts: [
-        'Track parcel SWD-20261026-A1B2C3',
+        'Track my parcel',
         'What delivery zones do you cover?',
       ],
     }
@@ -235,6 +237,12 @@ export function AiDeliveryAssistant({ assistantApi }: { assistantApi?: Assistant
     location.pathname.startsWith('/admin')
 
   const [isCollapsed, setIsCollapsed] = useState(isOperationalPage)
+  const [lastPath, setLastPath] = useState(location.pathname)
+  if (lastPath !== location.pathname) {
+    setLastPath(location.pathname)
+    setIsCollapsed(isOperationalPage)
+    setIsOpen(false)
+  }
 
   useEffect(() => {
     if (isOpen) {
@@ -334,7 +342,7 @@ export function AiDeliveryAssistant({ assistantApi }: { assistantApi?: Assistant
             aria-label={isCollapsed ? 'Expand Help Assistant button' : 'Collapse Help Assistant button'}
             title={isCollapsed ? 'Expand Help Assistant' : 'Collapse Help Assistant'}
           >
-            <span aria-hidden="true">{isCollapsed ? '◀' : '✕'}</span>
+            <span aria-hidden="true">{isCollapsed ? '◀' : '–'}</span>
           </button>
         )}
       </div>
@@ -365,7 +373,7 @@ export function AiDeliveryAssistant({ assistantApi }: { assistantApi?: Assistant
                     ? 'AI answers from live SwiftDrop data · Powered by Gemini · Read-only'
                     : mode === 'checking'
                       ? 'Connecting…'
-                      : 'Keyword commands: "track SWD-…", "quote", "help" · Not a generative AI'}
+                      : 'Quick help · Track parcels, check prices and find delivery areas'}
                 </p>
               </div>
             </div>

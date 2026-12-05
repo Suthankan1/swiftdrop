@@ -164,7 +164,7 @@ describe('Customer History & Tracking View (Issue #27 / LATER-01)', () => {
 
       renderCustomerHistory(authenticatedCustomer(), '/customer/completed')
 
-      expect(await screen.findByRole('heading', { level: 1, name: /completed deliveries/i })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { level: 1, name: /finished deliveries/i })).toBeInTheDocument()
       expect(await screen.findByText('SWD-20261025-A101')).toBeInTheDocument()
       expect(screen.getByText('SWD-20261025-A103')).toBeInTheDocument()
       expect(screen.queryByText('SWD-20261025-A102')).not.toBeInTheDocument()
@@ -190,6 +190,24 @@ describe('Customer History & Tracking View (Issue #27 / LATER-01)', () => {
       expect(
         screen.getByText(/your booked deliveries, live journey milestones, and official PDF receipts/i),
       ).toBeInTheDocument()
+    })
+
+    it('keeps navigation on filtered pages with zero matches', async () => {
+      mockFetch.mockImplementation(async input => {
+        const page = Number(new URL(String(input), 'http://localhost').searchParams.get('page'))
+        const item = testDeliveriesPage.items[page === 1 ? 1 : 0]!
+        return Response.json({ ...testDeliveriesPage, items: [item], currentPage: page,
+          totalPages: 3, totalElements: 101, hasPrevious: page > 0, hasNext: page < 2 })
+      })
+      const user = userEvent.setup()
+      renderCustomerHistory(authenticatedCustomer(), '/customer/active')
+      expect(await screen.findByText('No active deliveries on this page')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: /next page/i }))
+      expect(await screen.findByText('SWD-20261025-A102')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: /next page/i }))
+      expect(await screen.findByText('No active deliveries on this page')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: /previous page/i }))
+      expect(await screen.findByText('SWD-20261025-A102')).toBeInTheDocument()
     })
 
     it('handles pagination navigation and requests next page correctly', async () => {
@@ -286,8 +304,8 @@ describe('Customer History & Tracking View (Issue #27 / LATER-01)', () => {
       expect(downloadBtn).toBeEnabled()
 
       // Non-delivered parcels show ineligible badges
-      expect(screen.getByText('Not Yet Eligible')).toBeInTheDocument()
-      expect(screen.getByText('Receipt Unavailable')).toBeInTheDocument()
+      expect(screen.getByText('Available after delivery')).toBeInTheDocument()
+      expect(screen.getByText('No receipt for a failed delivery')).toBeInTheDocument()
 
       await user.click(downloadBtn)
 
@@ -401,7 +419,7 @@ describe('Customer History & Tracking View (Issue #27 / LATER-01)', () => {
       expect(within(dialog).getByText('30x20x15 cm')).toBeInTheDocument()
 
       // Should display real-time SSE disclaimer
-      expect(within(dialog).getByText(/real-time updates/i)).toBeInTheDocument()
+      expect(within(dialog).getByText(/delivery updates/i)).toBeInTheDocument()
 
       // Close modal
       const closeBtn = within(dialog).getByRole('button', { name: /close tracking details/i })

@@ -5,6 +5,7 @@ import { useAuth } from '../../../auth/context'
 import { Button } from '../../../components/ui/Button'
 import { FeedbackState } from '../../../components/ui/FeedbackState'
 import { BackButton } from '../../../components/ui/BackButton'
+import { useActiveDeliveryAreas } from '../../customer/hooks/useActiveDeliveryAreas'
 import { ReportCharts } from '../components/ReportCharts'
 import { useAdminQuery, type AdminScope } from '../hooks/useAdminManagement'
 import { createReportsApi, formatCount, formatRate, outcomeRates, reportFailure, ZONE_PATTERN,
@@ -48,7 +49,7 @@ function ReportsWorkspace({ audience, api, now }: { audience: ReportAudience; ap
     <header className="staff-heading">
       <p className="eyebrow">{admin ? 'Admin space' : 'Dispatcher space'}</p>
       <h1 className="page-heading">{admin ? 'Daily outcomes and admin reports' : 'Daily outcomes'}</h1>
-      <p className="muted">Read-only delivery reporting. Reporting days are calendar days in <strong>{REPORTING_TIME_ZONE_LABEL}</strong>, from 00:00 to the end of the day.</p>
+      <p className="muted">Reporting days use Sri Lanka time <strong>{REPORTING_TIME_ZONE_LABEL}</strong>, starting at midnight.</p>
     </header>
     {denied ? <FeedbackState title="Report access denied" tone="error">{denied}</FeedbackState>
       : <ReportSections admin={admin} api={api} scope={scope} today={today} filter={filter} setFilter={setFilter} />}
@@ -87,15 +88,14 @@ function OverviewContent({ data, updatedAt, refreshing }: { data: AdminDashboard
     <Freshness updatedAt={updatedAt} refreshing={refreshing} />
     <div className="courier-summary-grid" role="group" aria-label="Today's operations metrics">
       <Metric label="Parcels today" value={formatCount(data.totalParcelsCount)} caption="Parcels created or active in today's reporting day" />
-      <Metric label="Active in the field" value={formatCount(data.activeParcelsCount)} caption="Picked up, in transit or out for delivery" />
+      <Metric label="Currently on the way" value={formatCount(data.activeParcelsCount)} caption="Picked up, in transit or out for delivery" />
       <Metric label="Terminal success rate" value={formatRate(data.terminalSuccessRate)}
         caption="Delivered ÷ (delivered + failed) today. Shows 0.0% until a parcel is delivered or fails." />
-      <Metric label="Merchants awaiting review" value={formatCount(data.pendingMerchantsCount)} caption="Applications with PENDING status" />
+      <Metric label="Merchants awaiting review" value={formatCount(data.pendingMerchantsCount)} caption={<Link to="/admin/merchants">Review pending merchants</Link>} />
     </div>
     <section className="report-section" aria-labelledby="merchant-summary-heading">
       <div className="admin-management-toolbar">
         <h3 id="merchant-summary-heading">Merchant review summary</h3>
-        <Link to="/admin/merchants">Open merchant review</Link>
       </div>
       {data.recentPendingMerchants.length === 0
         ? <p role="status">No merchant applications are awaiting review.</p>
@@ -122,11 +122,13 @@ function ReportFilters({ admin, today, applied, onApply }: { admin: boolean; tod
   const [zone, setZone] = useState(applied.zone ?? '')
   const [problem, setProblem] = useState<string | null>(null)
   const errorId = useId()
+  const [suggestAreas, setSuggestAreas] = useState(false)
+  const areas = useActiveDeliveryAreas(admin && suggestAreas)
   function apply(next: ReportFilter) {
     const range = validateReportRange(next.startDate, next.endDate, today)
     if (range) { setProblem(rangeProblemMessages[range]); return }
     const normalizedZone = next.zone?.trim().toUpperCase() ?? ''
-    if (normalizedZone && !ZONE_PATTERN.test(normalizedZone)) { setProblem('Zone codes use 1–32 capital letters, digits, hyphens or underscores, such as CMB-01.'); return }
+    if (normalizedZone && !ZONE_PATTERN.test(normalizedZone)) { setProblem('Zone codes use 1–32 capital letters, digits, hyphens or underscores, such as ZONE_1.'); return }
     setProblem(null); setZone(normalizedZone)
     onApply({ startDate: next.startDate, endDate: next.endDate, ...(admin && normalizedZone ? { zone: normalizedZone } : {}) })
   }
@@ -146,7 +148,8 @@ function ReportFilters({ admin, today, applied, onApply }: { admin: boolean; tod
         <input type="date" value={endDate} max={today} required aria-invalid={!!problem} onChange={event => setEndDate(event.target.value)} />
       </label>
       {admin && <label>Zone code (optional)
-        <input type="text" value={zone} maxLength={32} placeholder="All zones" autoComplete="off" spellCheck={false} onChange={event => setZone(event.target.value)} />
+        <input type="text" value={zone} maxLength={32} placeholder="e.g. ZONE_1" list={`${errorId}-areas`} onFocus={() => setSuggestAreas(true)} autoComplete="off" spellCheck={false} onChange={event => setZone(event.target.value)} />
+        <datalist id={`${errorId}-areas`}>{areas.data?.map(area => <option key={area.zoneCode} value={area.zoneCode}>{area.name}</option>)}</datalist>
       </label>}
       <Button variant="primary" size="sm" type="submit">Apply filters</Button>
     </form>
@@ -194,7 +197,7 @@ function OutcomeContent({ data }: { data: DeliveryStatsSummary }) {
   return <>
     <div className="courier-summary-grid" role="group" aria-label="Delivery outcome metrics">
       <Metric label="Total parcels" value={formatCount(data.totalCount)} caption="Parcels with any status change in the period" />
-      <Metric label="Delivered" value={formatCount(data.deliveredCount)} caption="Delivery completed within the period" />
+      <Metric label="Delivered during period" value={formatCount(data.deliveredCount)} caption="Delivery completed within the period" />
       <Metric label="Failed" value={formatCount(data.failedCount)} caption="Failure recorded within the period" />
       <Metric label="Success rate" value={formatRate(successRate)} caption={terminal ? `Delivered ÷ ${formatCount(terminal)} terminal outcomes` : noTerminal} />
       <Metric label="Failure rate" value={formatRate(failureRate)} caption={terminal ? `Failed ÷ ${formatCount(terminal)} terminal outcomes` : noTerminal} />
@@ -255,7 +258,7 @@ function DailyBreakdown({ api, scope, filter }: { api: ReportsApi; scope: AdminS
   </section>
 }
 
-function Metric({ label, value, caption }: { label: string; value: string; caption: string }) {
+function Metric({ label, value, caption }: { label: string; value: string; caption: React.ReactNode }) {
   return <div className="card metric-card">
     <span className="eyebrow">{label}</span>
     <span className="metric-value monospace">{value}</span>

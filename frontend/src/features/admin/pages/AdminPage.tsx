@@ -14,9 +14,16 @@ export function AdminPage() {
         <p className="eyebrow">Admin space</p>
         <h1 className="page-heading">Administration workspace</h1>
         <p className="muted">
-          A separate entry for authorized administration, with access limited to approved responsibilities.
+          Choose a task to get started.
         </p>
       </header>
+      {auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('ADMIN') && <nav className="admin-task-grid" aria-label="Administration tasks">
+        {([
+          ['/admin/merchants', 'Review merchant applications'], ['/admin/users', 'Give a user staff access'],
+          ['/dispatcher', 'Assign parcels'], ['/admin/pricing', 'Manage zones and prices'],
+          ['/admin/reports', 'View reports'], ['/admin/staff', 'Manage staff profiles'],
+        ] as const).map(([to, label]) => <Link key={to} className="button button-tonal" to={to}>{label}</Link>)}
+      </nav>}
       <div className="profile-grid">
         <StaffProfile state={state} onRetry={() => { void refetch() }} />
         <aside className="card staff-note admin-policy" aria-labelledby="admin-policy-heading">
@@ -24,18 +31,6 @@ export function AdminPage() {
           <p className="muted">
             Staff access is provisioned by an authorized administrator. Signing in does not grant unrestricted access to business records.
           </p>
-          <h3>Merchant review</h3>
-          <p><Link to="/admin/merchants" className="button button-tonal button-sm admin-nav-button"><span>Review merchant applications</span> <span aria-hidden="true">→</span></Link></p>
-          {auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('ADMIN') && <>
-            <h3>User and staff management</h3>
-            <p><Link to="/admin/users" className="button button-tonal button-sm admin-nav-button"><span>Browse account users</span> <span aria-hidden="true">→</span></Link></p>
-            <p><Link to="/admin/staff" className="button button-tonal button-sm admin-nav-button"><span>Manage staff profiles</span> <span aria-hidden="true">→</span></Link></p>
-            <h3>Zones and pricing</h3>
-            <p><Link to="/admin/pricing" className="button button-tonal button-sm admin-nav-button"><span>Manage zones and pricing</span> <span aria-hidden="true">→</span></Link></p>
-            <h3>Reports</h3>
-            <p><Link to="/admin/reports" className="button button-tonal button-sm admin-nav-button"><span>View daily outcomes and admin reports</span> <span aria-hidden="true">→</span></Link></p>
-            <p><Link to="/dispatcher" className="button button-tonal button-sm admin-nav-button"><span>Open the dispatch console</span> <span aria-hidden="true">→</span></Link></p>
-          </>}
           {query.isError && (
             <div className="profile-card-actions">
               <Button

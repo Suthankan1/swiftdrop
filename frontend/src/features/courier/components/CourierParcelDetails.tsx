@@ -263,9 +263,6 @@ export function CourierParcelDetails({
                 >
                   {getStatusPresentation(parcel.currentStatus).label}
                 </Badge>
-                <Badge variant="neutral">
-                  v{parcel.version}
-                </Badge>
               </div>
             </div>
 
@@ -290,12 +287,15 @@ export function CourierParcelDetails({
                   {new Date(parcel.createdAt).toLocaleDateString()}
                 </span>
               </div>
-              <div className="spec-item">
+              <details className="spec-item"><summary>Technical details</summary>
+                                <Badge variant="neutral">
+                  v{parcel.version}
+                </Badge>
                 <span className="spec-label">Parcel ID</span>
                 <span className="spec-value monospace parcel-id-snippet">
                   {parcel.parcelId}
                 </span>
-              </div>
+              </details>
             </div>
           </article>
 
@@ -303,74 +303,22 @@ export function CourierParcelDetails({
           <article className="card parcel-route-card" aria-labelledby="parcel-route-heading">
             <h3 id="parcel-route-heading" className="card-subheading">Delivery Route</h3>
             <div className="route-addresses">
-              <div className="address-block">
-                <span className="address-label">Pickup Address</span>
-                <p className="address-text">
-                  {parcel.pickupAddress?.trim() || 'Not available'}
-                </p>
-                {parcel.pickupAddress?.trim() && (
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parcel.pickupAddress.trim())}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="button button-tonal button-sm"
-                    style={{ marginTop: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px', textDecoration: 'none' }}
-                  >
-                    <span>📍 View Pickup on Map</span>
-                    <span aria-hidden="true">↗</span>
-                  </a>
-                )}
-              </div>
-              <div className="route-arrow-down" aria-hidden="true">↓</div>
-              <div className="address-block">
-                <span className="address-label">Drop-off Address</span>
-                <p className="address-text">
-                  {parcel.dropoffAddress?.trim() || 'Not available'}
-                </p>
-                {parcel.dropoffAddress?.trim() && (
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parcel.dropoffAddress.trim())}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="button button-accent button-sm"
-                    style={{ marginTop: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px', textDecoration: 'none' }}
-                  >
-                    <span>🧭 Navigate to Drop-off</span>
-                    <span aria-hidden="true">↗</span>
-                  </a>
-                )}
-              </div>
+              {(parcel.currentStatus === 'OUT_FOR_DELIVERY' ? ['dropoff', 'pickup'] : ['pickup', 'dropoff']).map(stop => {
+                const pickup = stop === 'pickup'
+                const address = (pickup ? parcel.pickupAddress : parcel.dropoffAddress)?.trim()
+                return <div key={stop} className="address-block">
+                  <span className="address-label">{pickup ? 'Pickup Address' : 'Drop-off Address'}</span>
+                  <p className="address-text">{address || 'Not available'}</p>
+                  {address && <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`}
+                    target="_blank" rel="noopener noreferrer" className={`button button-${pickup ? 'tonal' : 'accent'} button-sm`}>
+                    {pickup ? '📍 View Pickup on Map' : '🧭 Navigate to Drop-off'} <span aria-hidden="true">↗</span>
+                  </a>}
+                </div>
+              })}
             </div>
           </article>
 
           {/* Proof Capture & Exception Workspace */}
-          <CourierStageActions
-            key={`${subject}-${parcel.parcelId}`}
-            parcel={parcel}
-            subject={subject}
-            proof={existingProof}
-            proofLookupStatus={proofLookupStatus}
-            proofApi={api}
-            statusApi={statusApi}
-            onParcelRefresh={(next) => {
-              setParcel(next)
-              onParcelChanged?.()
-            }}
-            onProofRefresh={(proof, status) => {
-              setExistingProof(proof)
-              setProofLookupStatus(status)
-              setProofLookupError(null)
-            }}
-            onAssignmentLost={(message) => {
-              setParcel(null)
-              setExistingProof(null)
-              setProofLookupStatus('forbidden')
-              setError(message)
-              onAssignmentLost?.(message)
-            }}
-            onTerminalSuccess={onTerminalSuccess}
-          />
-
           <section className="parcel-proof-workspace" aria-label="Proof of delivery and handover">
             {proofLookupStatus === 'error' && (
               <div className="feedback-banner is-error card" role="alert">
@@ -386,7 +334,7 @@ export function CourierParcelDetails({
                     void handleRetryProofVerification()
                   }}
                 >
-                  Retry Verification
+                  Check photo status
                 </Button>
               </div>
             )}
@@ -429,7 +377,7 @@ export function CourierParcelDetails({
                   .catch(() => {
                     setExistingProof(null)
                     setProofLookupStatus('error')
-                    setProofLookupError('Proof was uploaded, but server reconciliation failed. Verify proof before completing delivery.')
+                    setProofLookupError('Your photo may have been saved. Check photo status before finishing the delivery.')
                   })
               }}
             />
@@ -439,6 +387,34 @@ export function CourierParcelDetails({
               </p>
             )}
           </section>
+          <CourierStageActions
+            key={`${subject}-${parcel.parcelId}`}
+            parcel={parcel}
+            subject={subject}
+            proof={existingProof}
+            proofLookupStatus={proofLookupStatus}
+            proofApi={api}
+            statusApi={statusApi}
+            onParcelRefresh={(next) => {
+              setParcel(next)
+              onParcelChanged?.()
+            }}
+            onProofRefresh={(proof, status) => {
+              setExistingProof(proof)
+              setProofLookupStatus(status)
+              setProofLookupError(null)
+            }}
+            onAssignmentLost={(message) => {
+              setParcel(null)
+              setExistingProof(null)
+              setProofLookupStatus('forbidden')
+              setError(message)
+              onAssignmentLost?.(message)
+            }}
+            onTerminalSuccess={onTerminalSuccess}
+          />
+
+
         </>
       )}
     </div>

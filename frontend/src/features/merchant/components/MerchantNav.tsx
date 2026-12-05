@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router'
+import { Link, NavLink } from 'react-router'
 
 export function MerchantNav() {
   return (
@@ -15,7 +15,7 @@ export function MerchantNav() {
         to="/merchant/orders"
         className={({ isActive }) => `merchant-nav-tab${isActive ? ' is-active' : ''}`}
       >
-        Orders
+        My orders
       </NavLink>
       <NavLink
         to="/merchant/orders/new"
@@ -23,6 +23,8 @@ export function MerchantNav() {
       >
         New Order
       </NavLink>
+      <Link className="merchant-nav-tab" to="/merchant/orders?upload=1">Upload orders from a file</Link>
+      <details className="store-integrations"><summary>Connect your store</summary><div>
       <NavLink
         to="/merchant/credentials"
         className={({ isActive }) => `merchant-nav-tab${isActive ? ' is-active' : ''}`}
@@ -35,6 +37,7 @@ export function MerchantNav() {
       >
         Webhooks
       </NavLink>
+      </div></details>
     </nav>
   )
 }

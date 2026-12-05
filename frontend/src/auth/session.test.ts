@@ -35,6 +35,14 @@ describe('in-memory Keycloak session', () => {
     expect(await session.getAccessToken()).toBe('test-access')
     expect(client.updateToken).toHaveBeenCalledWith(30)
   })
+  it('refreshes role claims when the user asks for newly approved access', async () => {
+    const { session, client } = fixture(true)
+    await session.initialize()
+    client.hasRealmRole.mockImplementation(role => ['MERCHANT', 'CUSTOMER'].includes(role))
+    await session.getAccessToken(true)
+    expect(client.updateToken).toHaveBeenCalledWith(-1)
+    expect(session.getState().snapshot.roles).toContain('MERCHANT')
+  })
   it.each(['access_denied', 'invalid_state'])('sanitizes failed callback %s and clears stale state', async (error) => {
     window.history.replaceState(null, '', `/auth/callback?error=${error}&state=untrusted&code=sensitive`)
     const { session, client } = fixture(true)

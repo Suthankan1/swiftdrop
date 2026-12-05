@@ -35,30 +35,29 @@ export function CustomerPage({ dashboardApiOverride }: CustomerPageProps = {}) {
     else if (query.data?.keycloakSub === subject) state = { status: 'ready', profile: query.data }
   }
   return <div className="page-container customer-page">
-    <header className="page-heading"><p className="eyebrow">Customer space</p><h1>A little space for<br />everything you send.</h1>
-      <p className="muted">Your SwiftDrop account starts here, with your personal details kept private.</p></header>
+    <header className="page-heading"><p className="eyebrow">Customer space</p><h1>My deliveries</h1>
+      <p className="muted">Book a parcel or follow a delivery you have already sent.</p></header>
+    <div className="action-button-group">
+      {inRouter ? <>
+        <Link to="/customer/quote" className="button button-primary">Send a parcel</Link>
+        <Link to="/customer/history" className="button button-secondary">My deliveries</Link>
+      </> : <>
+        <a href="/customer/quote" className="button button-primary">Send a parcel</a>
+        <a href="/customer/history" className="button button-secondary">My deliveries</a>
+      </>}
+    </div>
     <CustomerNav />
     {state.status === 'ready' && (
       <CustomerDashboardCards key={auth.snapshot.subject} apiOverride={dashboardApiOverride} />
     )}
     <div className="profile-grid" style={{ marginTop: '24px' }}><CustomerProfile state={state} onProfileUpdated={() => { void query.refetch() }} />
-      <aside className="card customer-note" aria-labelledby="customer-note-heading"><h2 id="customer-note-heading">Built around you.</h2>
-        <p className="muted" style={{ lineHeight: 1.6, marginBottom: '16px' }}>Calculate dynamic rates, book delivery dispatches, monitor active milestones, and download official receipts.</p>
+      <aside className="card customer-note" aria-labelledby="customer-note-heading"><h2 id="customer-note-heading">Business shipping</h2>
+        <p className="muted" style={{ lineHeight: 1.6, marginBottom: '16px' }}>Register a business to manage store orders.</p>
         <div className="customer-quick-actions" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           {inRouter ? (
-            <Link to="/customer/quote" className="button button-primary" style={{ justifyContent: 'center' }}>Request a quote &amp; book</Link>
+            <Link to="/merchant/enroll" className="button button-tonal" style={{ justifyContent: 'center' }}>Register a business</Link>
           ) : (
-            <a href="/customer/quote" className="button button-primary" style={{ justifyContent: 'center' }}>Request a quote &amp; book</a>
-          )}
-          {inRouter ? (
-            <Link to="/customer/history" className="button button-secondary" style={{ justifyContent: 'center' }}>View delivery history</Link>
-          ) : (
-            <a href="/customer/history" className="button button-secondary" style={{ justifyContent: 'center' }}>View delivery history</a>
-          )}
-          {inRouter ? (
-            <Link to="/merchant/enroll" className="button button-tonal" style={{ justifyContent: 'center' }}>Merchant onboarding ↗</Link>
-          ) : (
-            <a href="/merchant/enroll" className="button button-tonal" style={{ justifyContent: 'center' }}>Merchant onboarding ↗</a>
+            <a href="/merchant/enroll" className="button button-tonal" style={{ justifyContent: 'center' }}>Register a business</a>
           )}
         </div>
         {query.isError && (

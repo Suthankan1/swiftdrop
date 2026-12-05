@@ -54,7 +54,7 @@ describe('Courier role landing', () => {
     renderCourier(anonymousAuth)
 
     expect(screen.getByRole('heading', { name: 'Opening sign-in' })).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: /ready for your next route/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /my deliveries/i })).not.toBeInTheDocument()
     expect(request).not.toHaveBeenCalled()
   })
 
@@ -76,7 +76,7 @@ describe('Courier role landing', () => {
     const auth = authenticated()
     renderCourier(auth)
 
-    expect(screen.getByRole('heading', { name: /ready for your next route/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /my deliveries/i })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { level: 2, name: courierStaffFixture.displayName })).toBeInTheDocument()
     expect(screen.getByText(courierStaffFixture.staffId)).toBeInTheDocument()
     expect(screen.getByText(courierStaffFixture.email)).toBeInTheDocument()
@@ -181,7 +181,7 @@ describe('Courier role landing', () => {
       renderCourier(auth)
 
       expect(screen.getByRole('alert')).toHaveTextContent(/access unavailable/i)
-      expect(screen.queryByRole('heading', { name: /ready for your next route/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: /my deliveries/i })).not.toBeInTheDocument()
       expect(auth.profileFetch).not.toHaveBeenCalled()
     },
   )
@@ -215,7 +215,7 @@ describe('Courier role landing', () => {
 
   it('removes Courier content when the authenticated session is lost', () => {
     const { rerender } = renderCourier(authenticated())
-    expect(screen.getByRole('heading', { name: /ready for your next route/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /my deliveries/i })).toBeInTheDocument()
 
     rerender(
       <TestProviders auth={anonymousAuth}>
@@ -225,7 +225,7 @@ describe('Courier role landing', () => {
       </TestProviders>,
     )
 
-    expect(screen.queryByRole('heading', { name: /ready for your next route/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /my deliveries/i })).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Opening sign-in' })).toBeInTheDocument()
   })
 
@@ -343,14 +343,14 @@ describe('Courier role landing', () => {
       expect(screen.getByRole('checkbox', { name: 'Completed today' })).toBeChecked()
       await expectLatestHistoryRequest('DELIVERED', true)
 
-      await user.click(screen.getByRole('button', { name: /view historical details/i }))
+      await user.click(screen.getByRole('button', { name: /view history for/i }))
       expect(await screen.findByRole('heading', { name: sampleParcel.trackingNumber })).toBeInTheDocument()
 
       await user.click(screen.getByRole('button', { name: 'Back to History' }))
       expect(await screen.findByRole('combobox', { name: 'Status' })).toHaveValue('DELIVERED')
       expect(screen.getByRole('checkbox', { name: 'Completed today' })).toBeChecked()
 
-      await user.click(screen.getByRole('button', { name: /view historical details/i }))
+      await user.click(screen.getByRole('button', { name: /view history for/i }))
       expect(await screen.findByRole('heading', { name: sampleParcel.trackingNumber })).toBeInTheDocument()
 
       await user.click(screen.getByRole('button', { name: 'Failed (Today)' }))
@@ -415,9 +415,9 @@ describe('Courier role landing', () => {
       expect(screen.getByText('1')).toBeInTheDocument()
 
       // Confirms assignment card rendered
-      expect(await screen.findByRole('button', { name: /view parcel details for parcel-w/i })).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: /open delivery/i })).toBeInTheDocument()
       const viewDetailsBtn = screen.getByRole('button', {
-        name: /view parcel details for parcel-w/i,
+        name: /open delivery/i,
       })
       expect(viewDetailsBtn).toBeInTheDocument()
 
@@ -516,7 +516,7 @@ describe('Courier role landing', () => {
       vi.stubGlobal('fetch', requestMock)
       renderCourier(auth)
 
-      await user.click(await screen.findByRole('button', { name: /view parcel details for parcel-w/i }))
+      await user.click(await screen.findByRole('button', { name: /open delivery/i }))
       expect(await screen.findByRole('button', { name: 'Complete Delivery' })).toBeEnabled()
       const parcelReadsBeforeCompletion = parcelReads
       await user.click(screen.getByRole('button', { name: 'Complete Delivery' }))

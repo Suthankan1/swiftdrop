@@ -1,3 +1,5 @@
+import { useOutletContext, useSearchParams } from 'react-router'
+import { useActiveDeliveryAreas } from '../../customer/hooks/useActiveDeliveryAreas'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '../../../auth/context'
@@ -29,17 +31,25 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
   const subject = auth.snapshot.status === 'authenticated' ? auth.snapshot.subject : ''
   const isMerchant = auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('MERCHANT')
 
-  // Filter and pagination state
-  const [statusFilter, setStatusFilter] = useState('ALL')
-  const [searchQuery, setSearchQuery] = useState('')
-  const [currentPage, setCurrentPage] = useState(0)
+  const { statusFilter, setStatusFilter, searchQuery, setSearchQuery, currentPage, setCurrentPage } = useOutletContext<{
+    statusFilter: string; searchQuery: string; currentPage: number
+    setStatusFilter: (value: string) => void; setSearchQuery: (value: string) => void; setCurrentPage: (value: number) => void
+  }>()
   const pageSize = 10
 
   // Tracking modal inspection state
   const [inspect, setInspect] = useState<{ parcelId: string; trackingNumber: string } | null>(null)
   const [receiptState, setReceiptState] = useState<{ parcelId: string | null; error: string | null }>({ parcelId: null, error: null })
   const [isModalOpen, setIsModalOpen] = useState(false)
-  const [showBulkUploadModal, setShowBulkUploadModal] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const showBulkUploadModal = params.get('upload') === '1'
+  const setShowBulkUploadModal = (open: boolean) => setParams(current => {
+    const next = new URLSearchParams(current)
+    if (open) next.set('upload', '1')
+    else next.delete('upload')
+    return next
+  }, { replace: true })
+  const zones = useActiveDeliveryAreas(showBulkUploadModal && isMerchant)
 
   const dashboardApi = useMemo(
     () =>
@@ -58,15 +68,6 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
     [auth.getAccessToken],
   )
 
-  // Clear search and filter when subject changes (prevent cross-merchant leakage)
-  const [prevSubject, setPrevSubject] = useState(subject)
-  if (subject !== prevSubject) {
-    setPrevSubject(subject)
-    setStatusFilter('ALL')
-    setSearchQuery('')
-    setCurrentPage(0)
-  }
-
   const query = useQuery({
     queryKey: ['private', 'merchant-dashboard', subject],
     enabled: isMerchant && !!subject,
@@ -81,7 +82,7 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
 
   // Query owns cancellation and deduplication, including subject changes and unmount.
   const allOrdersQuery = useQuery({
-    queryKey: ['private', 'merchant-all-orders', subject],
+    queryKey: ['private', 'merchant-all-orders', subject, query.data?.merchantId],
     enabled: isMerchant && !!subject && !!query.data,
     queryFn: async ({ signal }) => {
       const collected: MerchantOrderSummaryItem[] = []
@@ -91,6 +92,8 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
         const result = await deliveryApi.getCustomerDeliveries({ page, size: 100 }, signal)
         signal.throwIfAborted()
         for (const item of result.items) {
+          if (item.merchantId === undefined) return { orders: null, truncated: false }
+          if (item.merchantId !== query.data?.merchantId) continue
           collected.push({
               parcelId: item.parcelId, trackingNumber: item.trackingNumber,
               currentStatus: item.currentStatus, weightKg: item.weightKg ?? Number.NaN,
@@ -108,6 +111,8 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
     gcTime: 0,
     staleTime: 15_000,
   })
+  const accessDenied = query.error instanceof MerchantDashboardError &&
+    (query.error.kind === 'forbidden' || query.error.kind === 'auth-required')
   const allOrders = allOrdersQuery.data?.orders ?? null
   const allOrdersState = {
     loading: allOrdersQuery.isFetching,
@@ -117,25 +122,12 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
 
   const recentOrders = allOrders ?? query.data?.recentOrders
 
-  const summaryCounts = useMemo(() => {
-    if (allOrders && !allOrdersState.truncated) {
-      const active = allOrders.filter(o => ACTIVE_STATUSES.includes(o.currentStatus)).length
-      const delivered = allOrders.filter(o => o.currentStatus === 'DELIVERED').length
-      const failed = allOrders.filter(o => o.currentStatus === 'FAILED').length
-      return {
-        total: allOrders.length,
-        active: active,
-        delivered: delivered,
-        failed: failed,
-      }
-    }
-    return {
-      total: query.data?.totalOrdersCount ?? 0,
-      active: query.data?.activeOrdersCount ?? 0,
-      delivered: query.data?.deliveredOrdersCount ?? 0,
-      failed: query.data?.failedOrdersCount ?? 0,
-    }
-  }, [allOrders, allOrdersState.truncated, query.data])
+  const summaryCounts = {
+    total: query.data?.totalOrdersCount ?? 0,
+    active: query.data?.activeOrdersCount ?? 0,
+    delivered: query.data?.deliveredOrdersCount ?? 0,
+    failed: query.data?.failedOrdersCount ?? 0,
+  }
 
   function loadAllOrders() {
     if (!allOrdersQuery.isFetching) void allOrdersQuery.refetch({ cancelRefetch: false })
@@ -143,7 +135,6 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
 
   function refreshOrders() {
     if (query.isFetching || allOrdersQuery.isFetching) return
-    setCurrentPage(0)
     void query.refetch({ cancelRefetch: false })
     void allOrdersQuery.refetch({ cancelRefetch: false })
   }
@@ -211,7 +202,7 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
           <h1>Your orders</h1>
           {query.data?.businessName && <h2 className="merchant-orders-business">{query.data.businessName}</h2>}
         </div>
-        {query.data && (
+        {query.data && !accessDenied && (
           <div className="orders-header-actions">
             <Button variant="secondary" onClick={() => setShowBulkUploadModal(true)}>Upload CSV</Button>
             <ButtonLink to="/merchant/orders/new">New order</ButtonLink>
@@ -249,7 +240,7 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
       )}
 
       {/* Successful Dashboard Data View */}
-      {query.data && (
+      {query.data && !accessDenied && (
         <div className="merchant-dashboard-content-section">
           <MerchantOrderSummaryCards
             totalOrdersCount={summaryCounts.total}
@@ -291,16 +282,17 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
             <div className="orders-list-meta">
               <p className="muted" role="status">
                 {filteredOrders.length} of {recentOrders?.length ?? 0} orders
-                {allOrders ? (allOrdersState.truncated ? ' · first 5,000' : ' · full history') : ' · recent'}
+                {allOrders ? (allOrdersState.truncated ? ' · partial history (first 5,000 parcels checked)' : ' · full history') : ' · recent'}
               </p>
-              {(!allOrders || allOrdersState.error) && (
+              {(allOrdersState.error || allOrdersQuery.data?.orders === null) && (
                 <Button variant="ghost" size="sm" isLoading={allOrdersState.loading}
                   onClick={() => void loadAllOrders()}>
                   Load full history
                 </Button>
               )}
-              <span id="orders-export-hint" className="muted">CSV includes filtered results.</span>
+              <span id="orders-export-hint" className="muted">CSV includes loaded orders matching your filters.</span>
             </div>
+            {allOrdersQuery.data?.orders === null && <p role="status">Full business history is unavailable. Showing recent business orders.</p>}
             {allOrdersState.error && <p role="alert">{allOrdersState.error}</p>}
             {receiptState.error && <p role="alert">{receiptState.error}</p>}
             <MerchantOrderTable
@@ -320,7 +312,8 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
 
       {/* Bulk CSV Upload Modal */}
       <BulkOrderUploadModal
-        isOpen={showBulkUploadModal}
+        isOpen={showBulkUploadModal && !!query.data && !accessDenied}
+        zones={zones.data}
         onClose={() => setShowBulkUploadModal(false)}
         onImportComplete={() => {
           refreshOrders()
@@ -332,10 +325,11 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
         formatTimestamp={formatDateTime}
         parcelId={inspect?.parcelId ?? null}
         trackingNumber={inspect?.trackingNumber}
-        isOpen={isModalOpen}
+        isOpen={isModalOpen && !accessDenied}
         onClose={() => setIsModalOpen(false)}
         deliveryApi={deliveryApi}
         onDownloadReceipt={handleDownloadReceipt}
+        receiptError={receiptState.error ?? undefined}
         isDownloadingReceipt={receiptState.parcelId !== null}
       />
     </div>

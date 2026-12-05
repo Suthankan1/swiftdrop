@@ -149,13 +149,33 @@ describe('MerchantOrdersDashboardPage', () => {
     renderOrdersDashboard(authenticatedMerchant())
     expect(await screen.findByText(formatDateTime(recent.lastStatusUpdate))).toBeInTheDocument()
     await act(async () => complete(new Response(JSON.stringify({
-      items: [{ ...recent, amountMinorUnits: recent.feeMinorUnits, updatedAt: recent.lastStatusUpdate }], totalElements: 1,
+      items: [mockMerchantADashboardData.merchantId, null, mockMerchantBDashboardData.merchantId].map((merchantId, index) => ({
+        ...recent, merchantId, parcelId: index ? 'excluded-' + index : recent.parcelId,
+        trackingNumber: index ? 'EXCLUDED-' + index : recent.trackingNumber,
+        amountMinorUnits: recent.feeMinorUnits, updatedAt: recent.lastStatusUpdate,
+      })), totalElements: 3,
       totalPages: 1, currentPage: 0, pageSize: 100, hasNext: false, hasPrevious: false,
     }))))
     expect(await screen.findByText(/1 of 1 orders.*full history/i)).toBeInTheDocument()
+    expect(screen.queryByText(/EXCLUDED-/)).not.toBeInTheDocument()
     const row = screen.getByText(recent.trackingNumber).closest('tr')!
     expect(within(row).getByText(formatDateTime(recent.lastStatusUpdate))).toBeInTheDocument()
     expect(within(row).queryByText(formatDateTime(recent.createdAt))).not.toBeInTheDocument()
+  })
+  it('falls back to verified business orders if history does not include tenant identity', async () => {
+    const recent = mockMerchantADashboardData.recentOrders[0]!
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/graphql')) return Response.json({ data: { merchantDashboard: {
+        ...mockMerchantADashboardData, totalOrdersCount: 42, recentOrders: [recent],
+      } } })
+      return Response.json({ items: [{ ...recent, trackingNumber: 'UNKNOWN-OWNER', amountMinorUnits: 100 }],
+        totalElements: 1, totalPages: 1, currentPage: 0, pageSize: 100, hasNext: false, hasPrevious: false })
+    }))
+    renderOrdersDashboard(authenticatedMerchant())
+    expect(await screen.findByText(/Full business history is unavailable/)).toBeInTheDocument()
+    expect(screen.getByText(recent.trackingNumber)).toBeInTheDocument()
+    expect(screen.queryByText('UNKNOWN-OWNER')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Total business orders 42' })).toBeInTheDocument()
   })
   beforeEach(() => {
     localStorage.clear()
@@ -199,7 +219,7 @@ describe('MerchantOrdersDashboardPage', () => {
 
     // Page Heading & Navigation
     expect(screen.getByRole('heading', { name: /your orders/i })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Orders', current: 'page' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'My orders', current: 'page' })).toBeInTheDocument()
 
     // Orders Table Rows (wait for async query resolution)
     expect(await screen.findByText('SWD-20261027-ALPH1')).toBeInTheDocument()
@@ -214,7 +234,7 @@ describe('MerchantOrdersDashboardPage', () => {
     expect(screen.queryByRole('link', { name: /manage webhooks/i })).not.toBeInTheDocument()
 
     // Authoritative State Counts (AC1)
-    expect(within(screen.getByRole('button', { name: /^all /i })).getByText('4')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: /^total business orders /i })).getByText('4')).toBeInTheDocument()
     expect(within(screen.getByRole('button', { name: /^in progress/i })).getByText('2')).toBeInTheDocument()
     expect(within(screen.getByRole('button', { name: /^delivered/i })).getByText('1')).toBeInTheDocument()
     expect(within(screen.getByRole('button', { name: /^failed/i })).getByText('1')).toBeInTheDocument()
@@ -259,7 +279,7 @@ describe('MerchantOrdersDashboardPage', () => {
     expect(screen.getByText('SWD-20261027-ALPH3')).toBeInTheDocument()
 
     // Click All Orders to restore
-    const allBtn = screen.getByRole('button', { name: /^all /i })
+    const allBtn = screen.getByRole('button', { name: /^total business orders /i })
     await user.click(allBtn)
 
     expect(screen.getByText('SWD-20261027-ALPH1')).toBeInTheDocument()
@@ -414,13 +434,13 @@ describe('MerchantOrdersDashboardPage', () => {
   })
 
   it('automatically loads orders on landing without requiring manual button click and keeps summary cards and search in sync', async () => {
-    const emptyGraphQLData: MerchantDashboardData = {
+    const businessDashboard: MerchantDashboardData = {
       merchantId: 'm-alpha-1111-2222',
       businessName: 'Alpha Wholesale Ltd',
       status: 'APPROVED',
-      totalOrdersCount: 0,
+      totalOrdersCount: 1,
       activeOrdersCount: 0,
-      deliveredOrdersCount: 0,
+      deliveredOrdersCount: 1,
       failedOrdersCount: 0,
       recentOrders: [],
     }
@@ -428,7 +448,7 @@ describe('MerchantOrdersDashboardPage', () => {
     const mockParcelsResponse = {
       items: [
         {
-          parcelId: 'parcel-auto-1',
+          parcelId: 'parcel-auto-1', merchantId: mockMerchantADashboardData.merchantId,
           trackingNumber: 'SWD-20261114-AUTO1',
           currentStatus: 'DELIVERED',
           weightKg: 5.0,
@@ -449,7 +469,7 @@ describe('MerchantOrdersDashboardPage', () => {
     const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
       const urlStr = url.toString()
       if (urlStr.includes('/graphql')) {
-        return new Response(JSON.stringify({ data: { merchantDashboard: emptyGraphQLData } }), {
+        return new Response(JSON.stringify({ data: { merchantDashboard: businessDashboard } }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -471,7 +491,7 @@ describe('MerchantOrdersDashboardPage', () => {
     expect(await screen.findByText('SWD-20261114-AUTO1')).toBeInTheDocument()
 
     // Summary cards reflect the loaded order
-    expect(within(screen.getByRole('button', { name: /^all /i })).getByText('1')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: /^total business orders /i })).getByText('1')).toBeInTheDocument()
     expect(within(screen.getByRole('button', { name: /^delivered/i })).getByText('1')).toBeInTheDocument()
 
     // Status line shows all orders loaded

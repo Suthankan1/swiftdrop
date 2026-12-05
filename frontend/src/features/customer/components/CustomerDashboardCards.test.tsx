@@ -92,6 +92,22 @@ describe('CustomerDashboardCards component', () => {
     expect(screen.getByText('LKR 2,500.00')).toBeInTheDocument()
   })
 
+  it('opens the chosen recent parcel and returns focus to its own button', async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }))
+    vi.stubGlobal('fetch', request)
+    try {
+      render(<MemoryRouter><TestProviders auth={customerAuth()}><CustomerDashboardCards apiOverride={createMockApi()} /></TestProviders></MemoryRouter>)
+      const user = userEvent.setup()
+      const selected = mockDashboardData.recentParcels[1]!
+      const button = await screen.findByRole('button', { name: `View details for ${selected.trackingNumber}` })
+      await user.click(button)
+      expect(await screen.findByRole('dialog', { name: selected.trackingNumber })).toBeInTheDocument()
+      await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringContaining('/parcels/' + selected.parcelId), expect.anything()))
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(button).toHaveFocus()
+    } finally { vi.unstubAllGlobals() }
+  })
   it('renders empty state when customer has zero recent deliveries', async () => {
     const emptyData: CustomerDashboardData = {
       userId: 'customer-test-sub',
@@ -112,7 +128,7 @@ describe('CustomerDashboardCards component', () => {
     )
 
     expect(await screen.findByText(/you don't have any recent delivery bookings/i)).toBeInTheDocument()
-    const quoteButton = screen.getAllByRole('link', { name: /request a quote & book/i })
+    const quoteButton = screen.getAllByRole('link', { name: /send a parcel/i })
     expect(quoteButton.length).toBeGreaterThan(0)
   })
 

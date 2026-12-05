@@ -52,7 +52,7 @@ describe('shared application routes', () => {
     const { container } = renderRoute('/customer', auth)
 
     expect(await screen.findByRole('heading', { name: customerFixture.fullName })).toBeInTheDocument()
-    expect(screen.getByText(/your SwiftDrop account starts here/i)).toBeInTheDocument()
+    expect(screen.getByText(/book a parcel or follow a delivery/i)).toBeInTheDocument()
     expect(container.textContent).not.toMatch(/devarom/i)
   })
 
@@ -70,7 +70,7 @@ describe('shared application routes', () => {
     const user = userEvent.setup()
     renderRoute()
 
-    await user.click(within(screen.getByRole('main')).getByRole('link', { name: /explore your customer space/i }))
+    await user.click(within(screen.getByRole('main')).getByRole('link', { name: /send a parcel/i }))
     expect(screen.getByRole('heading', { name: /opening sign-in/i })).toBeInTheDocument()
 
     await user.click(within(screen.getByRole('navigation', { name: /main navigation/i })).getByRole('link', { name: /^home$/i }))
@@ -237,7 +237,7 @@ describe('shared application routes', () => {
       profileFetch: async () => new Response(JSON.stringify(customerFixture)),
     }
     renderRoute('/merchant/enroll', auth)
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(/commercial logistics/i)
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(/register a business/i)
   })
 
   it('keeps the same Merchant tab bar mounted as the workspace changes sections', async () => {
@@ -251,7 +251,7 @@ describe('shared application routes', () => {
     const tabs = screen.getByRole('navigation', { name: 'Merchant space sections' })
     expect(within(tabs).getByRole('link', { name: 'Overview', current: 'page' })).toBeInTheDocument()
 
-    for (const name of ['Orders', 'New Order', 'API Credentials', 'Webhooks', 'Overview']) {
+    for (const name of ['My orders', 'New Order', 'API Credentials', 'Webhooks', 'Overview']) {
       const link = within(tabs).getByRole('link', { name })
       await user.click(link)
       expect(screen.getByRole('navigation', { name: 'Merchant space sections' })).toBe(tabs)

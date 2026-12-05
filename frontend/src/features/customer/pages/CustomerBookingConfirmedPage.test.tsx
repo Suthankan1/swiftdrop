@@ -81,7 +81,7 @@ describe('CustomerBookingConfirmedPage (Issue #118)', () => {
       </TestProviders>,
     )
 
-    expect(screen.getByRole('heading', { name: /booking confirmed/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /parcel booked/i })).toBeInTheDocument()
     expect(screen.getByText('SWD-20261026-A1B2C3')).toBeInTheDocument()
     expect(screen.getByText('LKR 500.00')).toBeInTheDocument()
     expect(screen.getByText('123 Galle Road, Colombo 03')).toBeInTheDocument()
@@ -109,7 +109,7 @@ describe('CustomerBookingConfirmedPage (Issue #118)', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /booking confirmed/i })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: /parcel booked/i })).toBeInTheDocument()
       expect(screen.getByText('SWD-20261026-A1B2C3')).toBeInTheDocument()
     })
 
@@ -246,7 +246,7 @@ describe('CustomerBookingConfirmedPage (Issue #118)', () => {
       'href',
       '/customer/history',
     )
-    expect(screen.getByRole('link', { name: /book another delivery/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /book another parcel/i })).toHaveAttribute(
       'href',
       '/customer/quote',
     )

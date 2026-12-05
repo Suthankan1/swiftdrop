@@ -40,36 +40,6 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
 
-  const handleTrackingSearchChange = (value: string) => {
-    setTrackingSearch(value)
-    setPage(0)
-  }
-
-  const handleParcelIdSearchChange = (value: string) => {
-    setParcelIdSearch(value)
-    setPage(0)
-  }
-
-  const handleStatusFilterChange = (value: string) => {
-    setStatusFilter(value)
-    setPage(0)
-  }
-
-  const handleCourierFilterChange = (value: string) => {
-    setCourierFilter(value)
-    setPage(0)
-  }
-
-  const handleStartDateChange = (value: string) => {
-    setStartDate(value)
-    setPage(0)
-  }
-
-  const handleEndDateChange = (value: string) => {
-    setEndDate(value)
-    setPage(0)
-  }
-
   // Expanded history tracking: parcelId -> 'status' | 'assignment' | null
   const [expandedParcelId, setExpandedParcelId] = useState<string | null>(null)
   const [expandedType, setExpandedType] = useState<'status' | 'assignment' | null>(null)
@@ -162,12 +132,12 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
         if (!p.activeCourierSub || !p.activeCourierSub.toLowerCase().includes(q)) return false
       }
       if (startDate) {
-        const start = new Date(startDate).getTime()
+        const start = Date.parse(startDate + 'T00:00:00+05:30')
         if (Date.parse(p.createdAt) < start) return false
       }
       if (endDate) {
         // End of the day
-        const end = new Date(endDate).getTime() + 24 * 60 * 60 * 1000 - 1
+        const end = Date.parse(endDate + 'T00:00:00+05:30') + 24 * 60 * 60 * 1000 - 1
         if (Date.parse(p.createdAt) > end) return false
       }
       return true
@@ -225,21 +195,7 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
             type="search"
             placeholder="Search tracking..."
             value={trackingSearch}
-            onChange={e => handleTrackingSearchChange(e.target.value)}
-            style={{ width: '100%', fontSize: '0.82rem', padding: '5px 8px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)' }}
-          />
-        </div>
-
-        <div>
-          <label htmlFor="filter-parcel-id" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px', color: 'var(--color-heading)' }}>
-            Parcel ID
-          </label>
-          <input
-            id="filter-parcel-id"
-            type="search"
-            placeholder="Search parcel ID..."
-            value={parcelIdSearch}
-            onChange={e => handleParcelIdSearchChange(e.target.value)}
+            onChange={e => setTrackingSearch(e.target.value)}
             style={{ width: '100%', fontSize: '0.82rem', padding: '5px 8px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)' }}
           />
         </div>
@@ -251,29 +207,44 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
           <select
             id="filter-status"
             value={statusFilter}
-            onChange={e => handleStatusFilterChange(e.target.value)}
+            onChange={e => setStatusFilter(e.target.value)}
             style={{ width: '100%', fontSize: '0.82rem', padding: '5px 8px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)' }}
           >
             <option value="ALL">All Statuses</option>
-            <option value="CREATED">CREATED</option>
-            <option value="PICKED_UP">PICKED_UP</option>
-            <option value="IN_TRANSIT">IN_TRANSIT</option>
-            <option value="OUT_FOR_DELIVERY">OUT_FOR_DELIVERY</option>
-            <option value="DELIVERED">DELIVERED</option>
-            <option value="FAILED">FAILED</option>
+            <option value="CREATED">Created</option>
+            <option value="PICKED_UP">Picked up</option>
+            <option value="IN_TRANSIT">In transit</option>
+            <option value="OUT_FOR_DELIVERY">Out for delivery</option>
+            <option value="DELIVERED">Delivered</option>
+            <option value="FAILED">Failed</option>
           </select>
+        </div>
+
+        <details><summary>More filters</summary>
+        <div>
+          <label htmlFor="filter-parcel-id" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px', color: 'var(--color-heading)' }}>
+            Parcel ID
+          </label>
+          <input
+            id="filter-parcel-id"
+            type="search"
+            placeholder="Search parcel ID..."
+            value={parcelIdSearch}
+            onChange={e => setParcelIdSearch(e.target.value)}
+            style={{ width: '100%', fontSize: '0.82rem', padding: '5px 8px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)' }}
+          />
         </div>
 
         <div>
           <label htmlFor="filter-courier" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px', color: 'var(--color-heading)' }}>
-            Courier Sub
+            Courier ID
           </label>
           <input
             id="filter-courier"
             type="search"
             placeholder="Filter by courier..."
             value={courierFilter}
-            onChange={e => handleCourierFilterChange(e.target.value)}
+            onChange={e => setCourierFilter(e.target.value)}
             style={{ width: '100%', fontSize: '0.82rem', padding: '5px 8px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)' }}
           />
         </div>
@@ -286,7 +257,7 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
             id="filter-date-from"
             type="date"
             value={startDate}
-            onChange={e => handleStartDateChange(e.target.value)}
+            onChange={e => setStartDate(e.target.value)}
             style={{ width: '100%', fontSize: '0.82rem', padding: '4px 6px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)' }}
           />
         </div>
@@ -299,10 +270,11 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
             id="filter-date-to"
             type="date"
             value={endDate}
-            onChange={e => handleEndDateChange(e.target.value)}
+            onChange={e => setEndDate(e.target.value)}
             style={{ width: '100%', fontSize: '0.82rem', padding: '4px 6px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)' }}
           />
         </div>
+        </details>
       </div>
 
       <div
@@ -316,7 +288,7 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
           marginBottom: '1rem',
         }}
       >
-        ℹ️ Note: Server-side parcel filtering is not currently supported by the delivery query service. Filters apply to parcels on the current page ({pageSize} per page).
+        Filters apply to the parcels loaded on this page ({listQuery.data?.items.length ?? 0}). Dates refer to booking dates in Sri Lanka.
       </div>
 
       {/* Loading & Error States */}
@@ -404,7 +376,7 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
                       <strong>{parcel.activeCourierSub || 'Unassigned'}</strong>
                     </div>
                     <div className="muted" style={{ fontSize: '0.78rem' }}>
-                      Created: {new Date(parcel.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                      Created: {new Date(parcel.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Colombo', dateStyle: 'short', timeStyle: 'short' })}
                     </div>
 
                     {/* Actions */}

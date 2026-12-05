@@ -1,9 +1,10 @@
+import { useReceiptDownload } from '../hooks/useReceiptDownload'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { useAuth } from '../../../auth/context'
 import { Button } from '../../../components/ui/Button'
-import { createDeliveryApi, DeliveryError, triggerBlobDownload } from '../api/delivery'
+import { createDeliveryApi, DeliveryError } from '../api/delivery'
 import { CustomerNav } from '../components/CustomerNav'
 import { CustomerHistoryTable } from '../components/CustomerHistoryTable'
 import { CustomerTrackingModal } from '../components/CustomerTrackingModal'
@@ -16,26 +17,27 @@ export interface CustomerHistoryPageProps {
 
 export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) {
   const auth = useAuth()
+  return <HistoryWorkspace key={`${auth.snapshot.subject}:${mode}`} mode={mode} />
+}
+
+function HistoryWorkspace({ mode }: { mode: CustomerDeliveriesViewMode }) {
+  const auth = useAuth()
   const navigate = useNavigate()
   const [currentPage, setCurrentPage] = useState(0)
   const [selectedParcelId, setSelectedParcelId] = useState<string | null>(null)
   const [selectedTrackingNumber, setSelectedTrackingNumber] = useState<string | undefined>()
   const [isModalOpen, setIsModalOpen] = useState(false)
-  const [downloadingParcelId, setDownloadingParcelId] = useState<string | null>(null)
-  const [receiptFeedback, setReceiptFeedback] = useState<{
-    type: 'success' | 'error'
-    message: string
-  } | null>(null)
   const [searchTrackingInput, setSearchTrackingInput] = useState('')
 
   const deliveryApi = createDeliveryApi({
     getAccessToken: auth.getAccessToken,
   })
 
+  const { downloadingParcelId, receiptFeedback, setReceiptFeedback, handleDownloadReceipt } = useReceiptDownload(deliveryApi)
   const pageSize = mode === 'all' ? 10 : 50
 
   const historyQuery = useQuery({
-    queryKey: ['private', 'customer-deliveries', mode, currentPage],
+    queryKey: ['private', 'customer-deliveries', auth.snapshot.subject, mode, currentPage],
     enabled: auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('CUSTOMER'),
     queryFn: async ({ signal }) => {
       return deliveryApi.getCustomerDeliveries({ page: currentPage, size: pageSize }, signal)
@@ -66,7 +68,7 @@ export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) 
         titleLine2: 'Live Tracking.',
         subtitle: 'Monitor your in-progress shipments from booking through final doorstep delivery.',
         sectionHeading: 'Your Active Deliveries',
-        countLabel: `${filteredDeliveries.length} active shipments`,
+        countLabel: `${filteredDeliveries.length} matches on this page`,
         emptyTitle: 'No active deliveries',
         emptyDescription: 'You do not have any parcels currently in transit or awaiting pickup.',
       }
@@ -74,11 +76,11 @@ export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) 
     if (mode === 'completed') {
       return {
         eyebrow: 'Completed shipments',
-        titleLine1: 'Completed Deliveries &',
+        titleLine1: 'Finished Deliveries &',
         titleLine2: 'Official Receipts.',
-        subtitle: 'Review your delivered and completed shipments and download official PDF receipts.',
-        sectionHeading: 'Your Completed Deliveries',
-        countLabel: `${filteredDeliveries.length} completed shipments`,
+        subtitle: 'See delivered and failed parcels. Download a receipt for a delivered parcel.',
+        sectionHeading: 'Your finished deliveries',
+        countLabel: `${filteredDeliveries.length} matches on this page`,
         emptyTitle: 'No completed deliveries yet',
         emptyDescription: 'Your delivered parcels and official PDF receipts will appear here once completed.',
       }
@@ -94,37 +96,6 @@ export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) 
       emptyDescription: 'Your booked deliveries, live journey milestones, and official PDF receipts will be recorded here.',
     }
   }, [mode, filteredDeliveries.length, historyQuery.data])
-
-  async function handleDownloadReceipt(parcelId: string) {
-    if (downloadingParcelId) return
-    setDownloadingParcelId(parcelId)
-    setReceiptFeedback(null)
-
-    try {
-      const { blob, filename } = await deliveryApi.downloadReceipt(parcelId)
-      triggerBlobDownload(blob, filename)
-      setReceiptFeedback({
-        type: 'success',
-        message: `Official receipt (${filename}) downloaded successfully.`,
-      })
-    } catch (err) {
-      let message = 'Failed to download delivery receipt.'
-      if (err instanceof DeliveryError) {
-        if (err.kind === 'forbidden') {
-          message = 'You are not authorized to download this receipt (ownership mismatch).'
-        } else if (err.kind === 'not-found') {
-          message = 'Receipt is unavailable or delivery is not yet completed.'
-        } else if (err.kind === 'auth-required') {
-          message = 'Your session has expired. Please sign in again.'
-        } else {
-          message = err.message
-        }
-      }
-      setReceiptFeedback({ type: 'error', message })
-    } finally {
-      setDownloadingParcelId(null)
-    }
-  }
 
   function handleSelectParcel(parcelId: string, trackingNumber?: string) {
     setSelectedParcelId(parcelId)
@@ -162,7 +133,7 @@ export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) 
       <CustomerNav />
 
       {/* Global Receipt Download Feedback Banner */}
-      {receiptFeedback && (
+      {receiptFeedback && (!isModalOpen || receiptFeedback.type === 'success') && (
         <div
           className={`feedback-banner ${receiptFeedback.type === 'success' ? 'is-success' : 'is-error'}`}
           role={receiptFeedback.type === 'success' ? 'status' : 'alert'}
@@ -206,7 +177,7 @@ export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) 
       <section className="history-content-section" aria-labelledby="history-heading">
         <div className="section-title-wrap">
           <h2 id="history-heading">{viewCopy.sectionHeading}</h2>
-          {historyQuery.data && (
+          {historyQuery.data && !historyQuery.isError && (
             <span className="badge-count">
               {viewCopy.countLabel}
             </span>
@@ -226,7 +197,7 @@ export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) 
             <p>
               {historyQuery.error instanceof DeliveryError && historyQuery.error.kind === 'forbidden'
                 ? 'You do not have permission to view these delivery records.'
-                : 'A temporary connection or backend error occurred while fetching delivery records.'}
+                : 'We couldn’t load your deliveries. Try again.'}
             </p>
             <Button
               variant="secondary"
@@ -237,12 +208,13 @@ export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) 
           </div>
         )}
 
-        {historyQuery.data && (
+        {historyQuery.data && !historyQuery.isError && (
           <CustomerHistoryTable
             deliveries={filteredDeliveries}
             currentPage={historyQuery.data.currentPage}
             totalPages={historyQuery.data.totalPages}
-            totalElements={mode === 'all' ? historyQuery.data.totalElements : filteredDeliveries.length}
+            filtered={mode !== 'all'}
+            totalElements={historyQuery.data.totalElements}
             pageSize={historyQuery.data.pageSize}
             hasNext={historyQuery.data.hasNext}
             hasPrevious={historyQuery.data.hasPrevious}
@@ -251,8 +223,8 @@ export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) 
             onDownloadReceipt={handleDownloadReceipt}
             downloadingParcelId={downloadingParcelId}
             isLoading={historyQuery.isFetching}
-            emptyTitle={viewCopy.emptyTitle}
-            emptyDescription={viewCopy.emptyDescription}
+            emptyTitle={mode !== 'all' && historyQuery.data.totalPages > 1 ? `No ${mode === 'active' ? 'active' : 'finished'} deliveries on this page` : viewCopy.emptyTitle}
+            emptyDescription={historyQuery.data.totalPages > 1 ? 'Check another page for matching deliveries.' : viewCopy.emptyDescription}
           />
         )}
       </section>
@@ -265,6 +237,7 @@ export function CustomerHistoryPage({ mode = 'all' }: CustomerHistoryPageProps) 
         onClose={() => setIsModalOpen(false)}
         deliveryApi={deliveryApi}
         onDownloadReceipt={handleDownloadReceipt}
+        receiptError={receiptFeedback?.type === 'error' ? receiptFeedback.message : undefined}
         isDownloadingReceipt={downloadingParcelId === selectedParcelId}
       />
     </div>

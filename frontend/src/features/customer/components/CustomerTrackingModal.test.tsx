@@ -88,8 +88,8 @@ describe('CustomerTrackingModal SSE Recovery and Real-Time Experience (Issue #14
 
     // Verify SSE connects and renders live indicator
     await waitFor(() => {
-      expect(screen.getByText('Live stream active')).toBeInTheDocument()
-      expect(screen.getByText('● Live')).toBeInTheDocument()
+      expect(screen.getByText('Live updates on')).toBeInTheDocument()
+      expect(screen.getByText('● Live updates on')).toBeInTheDocument()
     })
   })
 
@@ -164,7 +164,7 @@ describe('CustomerTrackingModal SSE Recovery and Real-Time Experience (Issue #14
 
     // Reconnecting feedback is displayed
     await waitFor(() => {
-      expect(screen.getByText(/Interrupted — reconnecting/i)).toBeInTheDocument()
+      expect(screen.getByText(/Reconnecting… Showing the last known update/i)).toBeInTheDocument()
     })
   })
 
@@ -214,7 +214,7 @@ describe('CustomerTrackingModal SSE Recovery and Real-Time Experience (Issue #14
     )
 
     await waitFor(() => {
-      expect(screen.getByText(/Access denied to parcel live stream\./i)).toBeInTheDocument()
+      expect(screen.getByText(/You do not have access to live updates/i)).toBeInTheDocument()
     })
   })
 
@@ -260,7 +260,7 @@ describe('CustomerTrackingModal SSE Recovery and Real-Time Experience (Issue #14
 
     // Stream successfully reconnects
     await waitFor(() => {
-      expect(screen.getByText('Live stream active')).toBeInTheDocument()
+      expect(screen.getByText('Live updates on')).toBeInTheDocument()
     })
   })
 

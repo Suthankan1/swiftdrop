@@ -29,7 +29,7 @@ async function fillOrder() {
   await screen.findAllByRole('option', { name: 'Colombo' })
   await user.selectOptions(screen.getByLabelText('Pickup zone'), 'A')
   await user.selectOptions(screen.getByLabelText('Drop-off zone'), 'B')
-  for (const [label, value] of [['Pickup address', 'Test pickup'], ['Drop-off address', 'Test destination'], ['Recipient name', 'Test Recipient'], ['Recipient phone', '+94771234567'], ['Your order reference', 'CONFIRM-1']]) {
+  for (const [label, value] of [['Pickup address', 'Test pickup'], ['Drop-off address', 'Test destination'], ['Recipient name', 'Test Recipient'], ['Recipient phone', '+94771234567'], ['Your order or invoice number', 'CONFIRM-1']]) {
     await user.type(screen.getByLabelText(label!), value!)
   }
   return user
@@ -42,7 +42,7 @@ describe('merchant quote confirmation', () => {
     expect(await screen.findByRole('heading', { name: 'Review your quote' })).toBeInTheDocument()
     expect(api.bookParcel).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Edit details' }))
-    expect(screen.getByLabelText('Your order reference')).toHaveValue('CONFIRM-1')
+    expect(screen.getByLabelText('Your order or invoice number')).toHaveValue('CONFIRM-1')
     expect(api.bookParcel).not.toHaveBeenCalled()
   })
 
@@ -59,7 +59,7 @@ describe('merchant quote confirmation', () => {
     expect(await screen.findByRole('heading', { name: 'Order booked' })).toBeInTheDocument()
     expect(api.bookParcel.mock.calls[0]![0].quoteId).toBe('quote-confirm')
     await user.click(screen.getByRole('button', { name: 'Book another' }))
-    expect(screen.getByLabelText('Your order reference')).toHaveValue('')
+    expect(screen.getByLabelText('Your order or invoice number')).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Review price' })).toBeEnabled()
     expect(screen.queryByRole('heading', { name: 'Review your quote' })).not.toBeInTheDocument()
   })
@@ -70,7 +70,7 @@ describe('merchant quote confirmation', () => {
     await user.clear(phone)
     await user.type(phone, '123')
     await user.click(screen.getByRole('button', { name: 'Review price' }))
-    expect(phone).toHaveAccessibleDescription('Recipient phone must be a valid phone number.')
+    expect(phone).toHaveAccessibleDescription('Example phone number: +94771234567 Recipient phone must be a valid phone number.')
     expect(phone).toHaveFocus()
     expect(api.calculateQuote).not.toHaveBeenCalled()
   })
@@ -83,7 +83,7 @@ describe('merchant quote confirmation', () => {
     const user = await fillOrder()
     await user.click(screen.getByRole('button', { name: 'Review price' }))
     await user.click(await screen.findByRole('button', { name: 'Confirm and book order' }))
-    await user.click(await screen.findByRole('button', { name: 'Retry confirmed order' }))
+    await user.click(await screen.findByRole('button', { name: 'Retry this booking' }))
     expect(await screen.findByText('SWD-TEST-CONFIRM')).toBeInTheDocument()
     expect(api.calculateQuote).toHaveBeenCalledOnce()
     expect(api.bookParcel).toHaveBeenCalledTimes(2)

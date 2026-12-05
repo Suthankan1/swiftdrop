@@ -1,3 +1,4 @@
+import { focusTaskHeading } from '../../../components/ui/focusTaskHeading'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../../../auth/context'
@@ -95,17 +96,13 @@ function MerchantReviewWorkspace({ api }: { api: MerchantReviewApi }) {
           <p className="muted" style={{ margin: '4px 0 0 0', fontSize: '0.85rem' }}>Review enrollment requests and verify partner credentials</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <div className="merchant-filter-box" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <label htmlFor="merchant-review-filter" style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--color-muted)' }}>Show</label>
-            <select
-              id="merchant-review-filter"
-              value={filter}
-              disabled={query.isFetching}
-              onChange={event => { setSelectedId(null); setPage(0); setFilter(event.target.value as MerchantReviewFilter) }}
-              className="queue-sort-select"
-            >
-              {filters.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-            </select>
+          <div className="table-actions" role="group" aria-label="Application status">
+            {filters.map(item => <Button key={item.value} size="sm"
+              variant={filter === item.value ? 'primary' : 'secondary'}
+              aria-pressed={filter === item.value} disabled={query.isFetching}
+              onClick={() => { setSelectedId(null); setPage(0); setFilter(item.value) }}>
+              {item.label}
+            </Button>)}
           </div>
           <Button variant="secondary" size="sm" disabled={query.isFetching} onClick={() => { setSelectedId(null); void query.refetch() }}>
             Refresh list
@@ -170,7 +167,7 @@ function MerchantDetails({ id, api, prefix, onClose }: {
   const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
   const command = useRef<AbortController | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { heading.current?.focus(); return () => command.current?.abort() }, [])
+  useEffect(() => { focusTaskHeading(heading.current); return () => command.current?.abort() }, [])
   const query = useQuery({
     queryKey: [...prefix, 'detail', id],
     queryFn: async ({ signal }) => {
@@ -234,7 +231,7 @@ function MerchantDetails({ id, api, prefix, onClose }: {
         {detail.submittedAt && <><dt>Submitted</dt><dd><Timestamp value={detail.submittedAt} /></dd></>}
       </dl>
       <div className="merchant-review-toolbar">{(['approve', 'reject', 'suspend'] as const).map(action => <Button key={action}
-        variant="secondary" size="sm" disabled={pending || query.isFetching || !canChange(action)}
+        variant={action === 'approve' ? 'primary' : 'danger-ghost'} size="sm" disabled={pending || query.isFetching || !canChange(action)}
         aria-describedby={!canChange(action) ? `merchant-${action}-unavailable` : undefined}
         onClick={() => setConfirm(action)}>{action === 'approve' ? 'Approve merchant' : action === 'reject' ? 'Reject merchant' : 'Suspend merchant'}</Button>)}</div>
       {!canChange('approve') && <p id="merchant-approve-unavailable">Approval is unavailable for this merchant or is not supported by the review service.</p>}

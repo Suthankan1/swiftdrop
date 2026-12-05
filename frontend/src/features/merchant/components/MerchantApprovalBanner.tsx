@@ -15,12 +15,10 @@ export function MerchantApprovalBanner({ rawStatus }: MerchantApprovalBannerProp
           <span className="badge badge-pending">Approval Pending</span>
         </div>
         <p>
-          Your merchant registration is currently being verified by the SwiftDrop platform administration.
-          During this review phase, commercial dispatching, batch order entry, and webhook API access remain locked.
+          A SwiftDrop administrator is reviewing your application.
+          You can book business orders once approved.
         </p>
-        <p className="approval-notice">
-          Standard verification takes 1–2 business days. You will receive email confirmation once your account is fully verified.
-        </p>
+
       </aside>
     )
   }
@@ -52,10 +50,7 @@ export function MerchantApprovalBanner({ rawStatus }: MerchantApprovalBannerProp
         <p>
           Your merchant registration could not be approved based on the business information provided.
         </p>
-        <p className="approval-notice">
-          If you believe this decision was made in error or wish to submit updated commercial documentation, please contact SwiftDrop Merchant Support at{' '}
-          <a href="mailto:support@swiftdrop.test">support@swiftdrop.test</a>.
-        </p>
+        <p className="approval-notice">Ask your SwiftDrop administrator to check the application status.</p>
       </aside>
     )
   }
@@ -70,10 +65,7 @@ export function MerchantApprovalBanner({ rawStatus }: MerchantApprovalBannerProp
         <p>
           This merchant account has been temporarily suspended from initiating deliveries or accessing merchant dispatch queues.
         </p>
-        <p className="approval-notice">
-          Please reach out to platform operations at{' '}
-          <a href="mailto:support@swiftdrop.test">support@swiftdrop.test</a> to review your account standing and resolve the hold.
-        </p>
+        <p className="approval-notice">Ask your SwiftDrop administrator to check the application status.</p>
       </aside>
     )
   }
@@ -87,9 +79,7 @@ export function MerchantApprovalBanner({ rawStatus }: MerchantApprovalBannerProp
       <p>
         The approval state received from the server ({rawStatus || 'unspecified'}) could not be resolved to a known lifecycle state.
       </p>
-      <p className="approval-notice">
-        Please retry loading your profile or contact <a href="mailto:support@swiftdrop.test">support@swiftdrop.test</a> for assistance.
-      </p>
+      <p className="approval-notice">Ask your SwiftDrop administrator to check the application status.</p>
     </aside>
   )
 }

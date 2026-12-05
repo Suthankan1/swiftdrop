@@ -18,7 +18,7 @@ function setup(value = auth) {
 }
 async function select() {
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Select SWD-TEST-1' }))
+  await user.click(await screen.findByRole('button', { name: 'Choose courier for SWD-TEST-1' }))
   await user.selectOptions(screen.getByLabelText('Eligible courier'), 'courier-1')
   return user
 }
@@ -40,6 +40,49 @@ describe('Dispatcher operations', () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
     expect(JSON.parse(String(vi.mocked(fetch).mock.calls[2]![1]!.body)).variables).toEqual({ pagination: { page: 0, size: 20 } })
   })
+  it('keeps unavailable and partial workloads distinct from an empty result', async () => {
+    let attempts = 0
+    vi.mocked(fetch).mockImplementation(async url => {
+      if (String(url).endsWith('/graphql')) return dashboard()
+      if (String(url).includes('/assignments?')) {
+        attempts++
+        return attempts === 1 ? json({}, 503) : json({ items: [assignmentFixture], hasNext: false })
+      }
+      return json({}, 503)
+    })
+    const user = userEvent.setup()
+    setup()
+    await user.click(await screen.findByRole('button', { name: 'View 2 parcels' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load this courier’s parcels')
+    expect(screen.queryByText('No active parcels for this courier.')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Refresh workload' }))
+    expect(await screen.findByText('Parcel details unavailable')).toBeInTheDocument()
+    expect(screen.getByText(/workload and parcel list have changed/)).toBeInTheDocument()
+  })
+  it('shows zero parcels only after a successful empty workload read', async () => {
+    vi.mocked(fetch).mockImplementation(async url => String(url).endsWith('/graphql')
+      ? dashboard({ ...dashboardFixture, availableCouriers: [{ ...dashboardFixture.availableCouriers[0]!, activeAssignmentsCount: 0 }] })
+      : json({ items: [], hasNext: false }))
+    setup()
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'View 0 parcels' }))
+    expect(await screen.findByText('No active parcels for this courier.')).toBeInTheDocument()
+  })
+
+  it('aborts an in-flight assignment read when the panel closes', async () => {
+    let signal: AbortSignal | null | undefined
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/graphql')) return dashboard()
+      signal = init?.signal
+      return new Promise<Response>((_, reject) => signal?.addEventListener('abort', () => reject(new DOMException('Closed', 'AbortError'))))
+    })
+    const user = userEvent.setup()
+    setup()
+    await user.click(await screen.findByRole('button', { name: 'View 2 parcels' }))
+    await waitFor(() => expect(signal?.aborted).toBe(false))
+    await user.click(screen.getByRole('button', { name: 'Hide parcels' }))
+    expect(signal?.aborted).toBe(true)
+  })
+
   it('shows loading separately from an empty queue', async () => {
     let resolve!: (v: Response) => void
     vi.mocked(fetch).mockImplementation(() => new Promise(r => { resolve = r }))
@@ -54,9 +97,9 @@ describe('Dispatcher operations', () => {
     vi.mocked(fetch).mockResolvedValue(dashboard())
     setup()
     await select()
-    expect(screen.getByText(/Test Courier · 2 active assignments · Capacity 5 · Eligible/)).toBeInTheDocument()
-    expect(screen.getByText(/Inactive Courier · 0 active assignments · Capacity 5 · Not eligible/)).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: /Inactive Courier/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/Test Courier · 2 of 5 places used · 3 available · Eligible/)).toBeInTheDocument()
+    expect(screen.getByText(/Inactive Courier · 0 of 5 places used · 5 available · Not eligible/)).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Inactive Courier/ })).toBeDisabled()
     expect(screen.getByText(/Parcel parcel-1 · Version 4/)).toBeInTheDocument()
     expect(screen.getByText('Assign SWD-TEST-1 to Test Courier?')).toBeInTheDocument()
   })
@@ -84,8 +127,8 @@ describe('Dispatcher operations', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     await act(async () => resolve(json(assignmentFixture)))
     expect(await screen.findByText('Assigned SWD-TEST-1 to Test Courier.')).toBeInTheDocument()
-    expect(await screen.findByText(/Test Courier · 3 active assignments/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Select SWD-TEST-1' })).not.toBeInTheDocument()
+    expect(await screen.findByText(/Test Courier · 3 of 5 places used/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Choose courier for SWD-TEST-1' })).not.toBeInTheDocument()
     expect(fetch).toHaveBeenCalledTimes(3)
   })
   it.each([409, 400, 422, 403, 404, 503])('clears selection and refreshes after command rejection %s', async status => {
@@ -109,7 +152,7 @@ describe('Dispatcher operations', () => {
   it('requires a selected eligible courier', async () => {
     vi.mocked(fetch).mockResolvedValue(dashboard({ ...dashboardFixture, availableCouriers: [] }))
     setup()
-    await userEvent.click(await screen.findByRole('button', { name: 'Select SWD-TEST-1' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose courier for SWD-TEST-1' }))
     expect(screen.getByRole('button', { name: 'Confirm assignment' })).toBeDisabled()
   })
   it('shows unavailable instead of an empty queue and can retry', async () => {
@@ -118,7 +161,7 @@ describe('Dispatcher operations', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Operations provider unavailable')
     expect(screen.queryByText('No unassigned parcels on this page.')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Refresh operations' }))
-    expect(await screen.findByRole('button', { name: 'Select SWD-TEST-1' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Choose courier for SWD-TEST-1' })).toBeInTheDocument()
   })
   it('delegates unauthorized GraphQL responses to shared session expiry', async () => {
     vi.mocked(fetch).mockResolvedValue(json({ errors: [{ extensions: { code: 'UNAUTHENTICATED' } }] }))
@@ -137,7 +180,7 @@ describe('Dispatcher operations', () => {
     await act(async () => resolve(dashboard()))
     expect(oldSignal?.aborted).toBe(true)
     expect(await screen.findByText('No unassigned parcels on this page.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Select SWD-TEST-1' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Choose courier for SWD-TEST-1' })).not.toBeInTheDocument()
   })
   it('aborts an in-flight command on unmount without publishing late success', async () => {
     let resolve!: (v: Response) => void
@@ -168,7 +211,7 @@ describe('Dispatcher operations', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm assignment' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('provider unavailable')
     expect(screen.queryByLabelText('Eligible courier')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Select SWD-TEST-1' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Choose courier for SWD-TEST-1' })).not.toBeInTheDocument()
   })
   it('allows selecting 0/5 and 4/5 couriers while disabling 5/5 and 6/5 couriers with accurate badges', async () => {
     vi.mocked(fetch).mockResolvedValue(dashboard({
@@ -183,26 +226,26 @@ describe('Dispatcher operations', () => {
     }))
     setup()
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Select SWD-TEST-1' }))
+    await user.click(await screen.findByRole('button', { name: 'Choose courier for SWD-TEST-1' }))
 
     // All couriers remain visible in workload monitoring with distinct status badges
-    expect(screen.getByText(/Zero Courier · 0 active assignments · Capacity 5 · Eligible/)).toBeInTheDocument()
-    expect(screen.getByText(/Four Courier · 4 active assignments · Capacity 5 · Eligible/)).toBeInTheDocument()
-    expect(screen.getByText(/Sinthuha Nadesan · 5 active assignments · Capacity 5 · At capacity/)).toBeInTheDocument()
-    expect(screen.getByText(/Over Courier · 6 active assignments · Capacity 5 · Over capacity/)).toBeInTheDocument()
-    expect(screen.getByText(/Ineligible Over · 6 active assignments · Capacity 5 · Not eligible/)).toBeInTheDocument()
+    expect(screen.getByText(/Zero Courier · 0 of 5 places used · 5 available · Eligible/)).toBeInTheDocument()
+    expect(screen.getByText(/Four Courier · 4 of 5 places used · 1 available · Eligible/)).toBeInTheDocument()
+    expect(screen.getByText(/Sinthuha Nadesan · 5 of 5 places used · 0 available · At capacity/)).toBeInTheDocument()
+    expect(screen.getByText(/Over Courier · 6 of 5 places used · 0 available · Over capacity/)).toBeInTheDocument()
+    expect(screen.getByText(/Ineligible Over · 6 of 5 places used · 0 available · Not eligible/)).toBeInTheDocument()
 
     expect(screen.getAllByText('Available')).toHaveLength(2)
     expect(screen.getByText('Capacity Reached')).toBeInTheDocument()
     expect(screen.getByText('Over Capacity')).toBeInTheDocument()
     expect(screen.getByText('Not Eligible')).toBeInTheDocument()
 
-    // Full and over-capacity couriers are disabled in the select, ineligible is omitted
+    // Full and over-capacity couriers are disabled in the select along with ineligible couriers
     expect(screen.getByRole('option', { name: /Zero Courier/ })).toBeEnabled()
     expect(screen.getByRole('option', { name: /Four Courier/ })).toBeEnabled()
     expect(screen.getByRole('option', { name: /Sinthuha Nadesan/ })).toBeDisabled()
     expect(screen.getByRole('option', { name: /Over Courier/ })).toBeDisabled()
-    expect(screen.queryByRole('option', { name: /Ineligible Over/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Ineligible Over/ })).toBeDisabled()
 
     // Selecting 0/5 then 4/5 enables Confirm assignment
     await user.selectOptions(screen.getByLabelText('Eligible courier'), 'courier-zero')
@@ -221,7 +264,7 @@ describe('Dispatcher operations', () => {
     setup()
     const user = userEvent.setup()
     expect(await screen.findByText('All eligible couriers have reached capacity.')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Select SWD-TEST-1' }))
+    await user.click(screen.getByRole('button', { name: 'Choose courier for SWD-TEST-1' }))
     expect(screen.getByRole('option', { name: /Sinthuha Nadesan/ })).toBeDisabled()
     expect(screen.getByRole('option', { name: /Over Courier/ })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Confirm assignment' })).toBeDisabled()

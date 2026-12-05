@@ -26,6 +26,7 @@ interface CustomerTrackingModalProps {
   onClose: () => void
   deliveryApi: ReturnType<typeof createDeliveryApi>
   onDownloadReceipt: (parcelId: string) => Promise<void>
+  receiptError?: string
   isDownloadingReceipt: boolean
   getAccessToken?: () => Promise<string | null>
   handleSessionExpiry?: () => Promise<void>
@@ -44,6 +45,7 @@ export function CustomerTrackingModal({
   onClose,
   deliveryApi,
   onDownloadReceipt,
+  receiptError,
   isDownloadingReceipt,
   getAccessToken: propGetAccessToken,
   handleSessionExpiry: propHandleSessionExpiry,
@@ -55,7 +57,7 @@ export function CustomerTrackingModal({
   formatTimestamp = defaultFormatDateTime,
 }: CustomerTrackingModalProps) {
   const formatDateTime = formatTimestamp
-  const [copyFeedback, setCopyFeedback] = useState(false)
+  const [copyFeedback, setCopyFeedback] = useState<'copied' | 'failed' | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const modalRef = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
@@ -67,7 +69,7 @@ export function CustomerTrackingModal({
     propSubject ?? (auth?.snapshot.status === 'authenticated' ? auth.snapshot.subject : null)
 
   const query = useQuery({
-    queryKey: ['private', 'parcel-detail', parcelId],
+    queryKey: ['private', 'parcel-detail', effectiveSubject, parcelId],
     enabled: isOpen && !!parcelId,
     queryFn: async ({ signal }) => {
       if (!parcelId) throw new DeliveryError('not-found', 'No parcel identifier provided.')
@@ -77,7 +79,7 @@ export function CustomerTrackingModal({
   })
 
   const historyQuery = useQuery({
-    queryKey: ['private', 'parcel-history', parcelId, query.data?.version],
+    queryKey: ['private', 'parcel-history', effectiveSubject, parcelId, query.data?.version],
     enabled: isOpen && !!parcelId && !!query.data && typeof deliveryApi.getParcelHistory === 'function',
     queryFn: async ({ signal }) => {
       if (!parcelId) throw new DeliveryError('not-found', 'No parcel identifier provided.')
@@ -101,7 +103,8 @@ export function CustomerTrackingModal({
       if (!parcelId) return null
       try {
         const fresh = await deliveryApi.getParcel(parcelId, signal)
-        queryClient.setQueryData(['private', 'parcel-detail', parcelId], fresh)
+        signal?.throwIfAborted()
+        queryClient.setQueryData(['private', 'parcel-detail', effectiveSubject, parcelId], fresh)
         return fresh
       } catch {
         return null
@@ -164,10 +167,10 @@ export function CustomerTrackingModal({
     if (!parcel?.trackingNumber) return
     try {
       await navigator.clipboard.writeText(parcel.trackingNumber)
-      setCopyFeedback(true)
-      setTimeout(() => setCopyFeedback(false), 2000)
+      setCopyFeedback('copied')
+      setTimeout(() => setCopyFeedback(null), 2000)
     } catch {
-      // Clipboard write failure ignored gracefully
+      setCopyFeedback('failed')
     }
   }
 
@@ -243,7 +246,7 @@ export function CustomerTrackingModal({
                   <span className={presentation.pillClass}>{presentation.label}</span>
                   {streamState.status === 'connected' && (
                     <span className="live-stream-chip" title="Live stream active" aria-label="Live updates active">
-                      ● Live
+                      ● Live updates on
                     </span>
                   )}
                   <p className="banner-description">{presentation.description}</p>
@@ -255,9 +258,11 @@ export function CustomerTrackingModal({
                   onClick={handleCopyTracking}
                   aria-label="Copy tracking number to clipboard"
                 >
-                  {copyFeedback ? '✓ Copied' : 'Copy Tracking #'}
+                  {copyFeedback === 'copied' ? '✓ Copied' : 'Copy tracking number'}
                 </Button>
               </div>
+
+              {copyFeedback === 'failed' && <p role="status">Select the tracking number and copy it manually.</p>}
 
               {/* Progress Milestones Tracker */}
               <ol className="timeline-stepper" aria-label="Delivery progress timeline">
@@ -349,12 +354,13 @@ export function CustomerTrackingModal({
                   <h3 className="receipt-heading">Official Delivery Receipt</h3>
                   <p className="receipt-subtext">
                     {parcel.currentStatus === 'DELIVERED'
-                      ? 'Official PDF receipt with immutable fee snapshot and completion metadata.'
+                      ? 'Your PDF receipt shows the final price and delivery time.'
                       : parcel.currentStatus === 'FAILED'
                         ? 'Receipts are only issued for delivered parcels; this delivery failed.'
                         : 'Official PDF receipt will become available immediately upon successful delivery.'}
                   </p>
                 </div>
+                {receiptError && <p role="alert">{receiptError}</p>}
                 <ReceiptDownloadButton
                   parcelId={parcel.parcelId}
                   trackingNumber={parcel.trackingNumber}
@@ -381,17 +387,17 @@ export function CustomerTrackingModal({
                 />
                 <div className="sse-notice-body">
                   <p>
-                    <strong>Real-Time Updates:</strong>{' '}
+                    <strong>Delivery updates</strong>{' '}
                     {streamState.status === 'connected' && (
-                      <span className="sse-status-badge is-live">Live stream active</span>
+                      <span className="sse-status-badge is-live">Live updates on</span>
                     )}
                     {streamState.status === 'reconnecting' && (
                       <span className="sse-status-badge is-reconnecting">
-                        Interrupted — reconnecting (attempt {streamState.retryAttempt}/{streamState.maxRetries})...
+                        Reconnecting… Showing the last known update.
                       </span>
                     )}
                     {streamState.status === 'connecting' && (
-                      <span className="sse-status-badge is-connecting">Connecting live stream...</span>
+                      <span className="sse-status-badge is-connecting">Connecting…</span>
                     )}
                     {streamState.status === 'disconnected' && (
                       <span className="sse-status-badge is-disconnected">
@@ -402,7 +408,7 @@ export function CustomerTrackingModal({
                       <span className="sse-status-badge is-error">Authentication expired. Please sign in again.</span>
                     )}
                     {streamState.status === 'forbidden' && (
-                      <span className="sse-status-badge is-error">Access denied to parcel live stream.</span>
+                      <span className="sse-status-badge is-error">You do not have access to live updates for this parcel.</span>
                     )}
                     {streamState.status === 'error' && (
                       <span className="sse-status-badge is-error">
@@ -410,7 +416,7 @@ export function CustomerTrackingModal({
                       </span>
                     )}
                     {streamState.status === 'idle' && (
-                      <span>Live stream initialized for authenticated viewer.</span>
+                      <span>Last known update</span>
                     )}
                   </p>
                   {streamState.status === 'error' && (

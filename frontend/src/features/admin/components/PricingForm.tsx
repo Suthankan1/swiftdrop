@@ -1,6 +1,8 @@
+import { useActiveDeliveryAreas } from '../../customer/hooks/useActiveDeliveryAreas'
+import { focusTaskHeading } from '../../../components/ui/focusTaskHeading'
 import { useId, useState } from 'react'
 import { Button } from '../../../components/ui/Button'
-import { categories, validMoney, type Card, type Category, type PricingCommand, type Rule, type Zone } from '../api/pricingAdmin'
+import { categories, formatLkr, validMoney, type Card, type Category, type PricingCommand, type Rule, type Zone } from '../api/pricingAdmin'
 
 export type Editor = { kind: 'zone'; zone?: Zone } | { kind: 'draft' } | { kind: 'rule'; card: Card; rule?: Rule }
 type Fields = Record<string, string>
@@ -39,9 +41,12 @@ function errors(editor: Editor, fields: Fields): Fields {
   }
   return result
 }
-export function PricingForm({ editor, busy, blocked, onCancel, onReview }: { editor: Editor; busy: boolean; blocked: boolean; onCancel: () => void; onReview: (command: PricingCommand) => void }) {
+export function PricingForm({ editor, busy, blocked, onCancel, onReview, zones }: { zones: Zone[]; editor: Editor; busy: boolean; blocked: boolean; onCancel: () => void; onReview: (command: PricingCommand) => void }) {
   const [fields, setFields] = useState(() => initial(editor)), [problems, setProblems] = useState<Fields>({})
   const formId = useId()
+  const [suggestAreas, setSuggestAreas] = useState(false)
+  const catalogue = useActiveDeliveryAreas(editor.kind === 'rule' && suggestAreas)
+  const areaOptions = catalogue.data ?? zones.filter(zone => zone.active)
   const title = editor.kind === 'zone' ? editor.zone ? `Edit ${editor.zone.zoneCode}` : 'Create zone' : editor.kind === 'draft' ? 'Create unpublished draft' : editor.rule ? 'Edit draft rule' : 'Add draft rule'
   return <form className="card pricing-form" aria-label={title} noValidate onSubmit={event => {
     event.preventDefault()
@@ -55,13 +60,20 @@ export function PricingForm({ editor, busy, blocked, onCancel, onReview }: { edi
     } else if (editor.kind === 'draft') onReview({ action: 'draft', input: { versionCode: v.versionCode!, currency: 'LKR', effectiveFrom: v.effectiveFrom!, effectiveTo: v.effectiveTo || null, description: v.description! } })
     else onReview({ action: 'rule', card: editor.card, ruleId: editor.rule?.id, input: { pickupZoneCode: v.pickupZoneCode!, dropoffZoneCode: v.dropoffZoneCode!, sizeCategory: v.sizeCategory as Category, minWeightKg: Number(v.minWeightKg), maxWeightKg: Number(v.maxWeightKg), weightThresholdKg: Number(v.weightThresholdKg), baseFeeMinorUnits: v.baseFeeMinorUnits!, perKgSurchargeMinorUnits: v.perKgSurchargeMinorUnits! } })
   }}>
-    <h2 tabIndex={-1} ref={node => { if (node && !node.dataset.focused) { node.focus(); node.dataset.focused = 'true' } }}>{title}</h2>
+    <h2 tabIndex={-1} ref={focusTaskHeading}>{title}</h2>
     {editor.kind === 'rule' && <p>{editor.card.versionCode} · DRAFT · LKR · parent revision {editor.card.revision}. Pricing validates active references, inclusive overlaps and complete publication coverage.</p>}
     {editor.kind === 'zone' && editor.zone && <p>Zone {editor.zone.id} · revision {editor.zone.revision}. Code and enabled state cannot be changed here.</p>}
+    <datalist id={`${formId}-areas`}>{areaOptions.map(zone => <option key={zone.zoneCode} value={zone.zoneCode}>{zone.name}</option>)}</datalist>
     <fieldset disabled={busy}><legend>Configuration fields</legend><div className="pricing-fields">
       {definitions(editor).map(field => { const key = `${formId}-${field.key}`, problem = problems[field.key]; return <div key={field.key}>
         <label htmlFor={key}>{field.label}{field.optional ? ' (optional)' : ''}</label>
-        {field.key === 'sizeCategory' ? <select id={key} value={fields[field.key]} onChange={event => setFields({ ...fields, [field.key]: event.target.value })}>{categories.map(c => <option key={c}>{c}</option>)}</select> : <input id={key} value={fields[field.key] ?? ''} required={!field.optional} maxLength={field.max} pattern={field.pattern} readOnly={field.key === 'currency' || (field.key === 'zoneCode' && editor.kind === 'zone' && !!editor.zone)} aria-invalid={!!problem} aria-describedby={`${key}-help ${problem ? `${key}-error` : ''}`} onChange={event => setFields({ ...fields, [field.key]: event.target.value })} />}
+        {field.key === 'sizeCategory' ? <select id={key} value={fields[field.key]} onChange={event => setFields({ ...fields, [field.key]: event.target.value })}>{categories.map(c => <option key={c}>{c}</option>)}</select> : <input id={key} onFocus={field.key.endsWith('ZoneCode') ? () => setSuggestAreas(true) : undefined} list={field.key.endsWith('ZoneCode') ? `${formId}-areas` : undefined} value={fields[field.key] ?? ''} required={!field.optional} maxLength={field.max} pattern={field.pattern} readOnly={field.key === 'currency' || (field.key === 'zoneCode' && editor.kind === 'zone' && !!editor.zone)} aria-invalid={!!problem} aria-describedby={`${key}-help ${problem ? `${key}-error` : ''}`} onChange={event => setFields({ ...fields, [field.key]: event.target.value })} />}
+        {field.key.endsWith('MinorUnits') && validMoney(fields[field.key] ?? '') && <output htmlFor={key}>{formatLkr(fields[field.key]!)}</output>}
+        {field.key === 'effectiveFrom' && <div className="table-actions">
+          <Button type="button" variant="secondary" onClick={() => setFields({ ...fields, effectiveFrom: new Date().toISOString() })}>Now (UTC)</Button>
+          <Button type="button" variant="secondary" onClick={() => setFields({ ...fields, effectiveFrom: new Date().toISOString().slice(0, 10) + 'T00:00:00Z' })}>Today 00:00 UTC</Button>
+        </div>}
+        {field.key === 'effectiveTo' && <Button type="button" variant="secondary" onClick={() => setFields({ ...fields, effectiveTo: '' })}>Open-ended</Button>}
         <small id={`${key}-help`}>{field.help}</small>{problem && <p role="alert" id={`${key}-error`}>{problem}</p>}
       </div> })}
     </div></fieldset>

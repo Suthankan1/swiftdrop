@@ -91,7 +91,7 @@ export function MerchantOrderDetailPage({ apiOverride }: MerchantOrderDetailPage
     <div className="page-container merchant-page merchant-order-detail-page">
       <header className="page-heading">
         <p className="eyebrow">Merchant space</p>
-        <h1>Commercial Order Details.<br />Fulfillment &amp; History.</h1>
+        <h1>Order details</h1>
       </header>
 
       {/* Navigation Return Link */}
@@ -175,9 +175,7 @@ export function MerchantOrderDetailPage({ apiOverride }: MerchantOrderDetailPage
                 <span className={statusInfo.pillClass} role="status" aria-label={statusInfo.description}>
                   {statusInfo.label}
                 </span>
-                <span className="status-pill badge-version">
-                  v{order.version}
-                </span>
+
               </div>
             </div>
 
@@ -206,10 +204,10 @@ export function MerchantOrderDetailPage({ apiOverride }: MerchantOrderDetailPage
 
             {/* Core Specifications Grid */}
             <div className="parcel-specs-grid">
-              <div className="spec-item">
-                <span className="spec-label">Parcel ID</span>
-                <span className="spec-value monospace text-small">{order.parcelId}</span>
-              </div>
+              <details><summary>Technical details</summary>
+                <p>Parcel ID: {order.parcelId}</p><p>Update: {order.version}</p><p>Rate version: {order.rateVersion}</p>
+                {order.activeCourierSub && <p>Courier ID: {order.activeCourierSub}</p>}
+              </details>
               <div className="spec-item">
                 <span className="spec-label">Weight</span>
                 <span className="spec-value monospace">{order.weightKg.toFixed(2)} kg</span>
@@ -223,10 +221,6 @@ export function MerchantOrderDetailPage({ apiOverride }: MerchantOrderDetailPage
                 <span className="spec-value monospace font-bold">
                   {formatCurrency(order.amountMinorUnits, order.currency)}
                 </span>
-              </div>
-              <div className="spec-item">
-                <span className="spec-label">Rate Version</span>
-                <span className="spec-value monospace">{order.rateVersion || 'Standard'}</span>
               </div>
               <div className="spec-item">
                 <span className="spec-label">Booked At</span>
@@ -255,7 +249,7 @@ export function MerchantOrderDetailPage({ apiOverride }: MerchantOrderDetailPage
             <div className="courier-assignment-status">
               <span className="muted">Assigned Courier:</span>
               <span className="font-semibold">
-                {order.activeCourierSub ?? (order.currentStatus === 'CREATED'
+                {order.activeCourierSub ? 'Courier assigned' : (order.currentStatus === 'CREATED'
                   ? 'Awaiting dispatch assignment'
                   : 'Courier assignment information unavailable')}
               </span>
@@ -266,7 +260,7 @@ export function MerchantOrderDetailPage({ apiOverride }: MerchantOrderDetailPage
           <section className="card parcel-history-card" aria-labelledby="history-heading">
             <h3 id="history-heading" className="card-subheading">Status Transition History</h3>
             <p className="muted small-note">
-              Append-only audit trail recorded by the delivery state machine.
+              Updates appear in the order they happened.
             </p>
 
             {historyQuery.isPending && (
@@ -342,6 +336,7 @@ export function MerchantOrderDetailPage({ apiOverride }: MerchantOrderDetailPage
             setActionError('The receipt could not be downloaded. Please retry.')
           } finally { setReceiptLoading(false) }
         }}
+        receiptError={actionError ?? undefined}
         isDownloadingReceipt={receiptLoading}
       />
     </div>

@@ -134,7 +134,7 @@ describe('CourierProofWorkspace component', () => {
     )
 
     expect(await screen.findByText(/no active delivery assignments found/i)).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: /capture handover evidence/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /add delivery photo/i })).not.toBeInTheDocument()
   })
 
   it('displays error banner and offers working retry when assignment service fails', async () => {

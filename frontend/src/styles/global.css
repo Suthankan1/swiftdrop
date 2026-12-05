@@ -1957,7 +1957,7 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
   align-items: center;
   justify-content: space-between;
   padding: 14px 18px;
-  background: var(--color-surface);
+  background: var(--surface);
   border-bottom: 1px solid var(--color-border);
 }
 .ai-header-title-group {
@@ -2038,7 +2038,7 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
   padding: 12px 14px;
   border-radius: var(--sd-radius-md);
   border: 1px solid var(--color-border);
-  background: var(--color-surface);
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2102,8 +2102,8 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
 }
 .ai-prompt-chip {
   background: #ffffff;
-  border: 1px solid var(--sd-neutral-300);
-  border-radius: var(--sd-radius-full);
+  border: 1px solid var(--border);
+  border-radius: var(--sd-radius-pill);
   padding: 4px 10px;
   font-size: 11.5px;
   color: var(--color-ink);
@@ -2111,7 +2111,7 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
   transition: all 0.15s ease;
 }
 .ai-prompt-chip:hover:not(:disabled) {
-  background: var(--sd-neutral-100);
+  background: var(--surface);
   border-color: var(--color-teal);
   color: var(--color-teal);
 }
@@ -2531,3 +2531,32 @@ ol.timeline-stepper { list-style: none; padding: 0; margin-left: 0; }
     min-width: 44px;
   }
 }
+
+
+/* Task navigation and focused work on smaller screens. */
+.task-nav, .admin-task-grid, .delivery-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+}
+.task-nav { max-width: var(--container-max, 1200px); margin: 1rem auto; padding: 0 var(--container-pad); }
+.task-nav a, .store-integrations summary { display: inline-flex; align-items: center; min-height: 44px; padding: .45rem .8rem; }
+.task-nav a[aria-current] { font-weight: 700; text-decoration: underline; }
+.admin-task-grid { margin: 1rem 0; }
+.admin-task-grid a { min-height: 44px; }
+.delivery-progress { padding: 0; list-style: none; }
+.delivery-progress li { padding: .4rem .65rem; border: 1px solid var(--color-border); border-radius: .4rem; }
+.delivery-progress li[data-reached="true"] { background: #e7efde; }
+.store-integrations { position: relative; }
+.store-integrations > div { display: flex; flex-wrap: wrap; gap: .5rem; }
+.text-muted { color: var(--color-muted); }
+.text-xs { font-size: .8rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 640px) {
+  .app-main-content :is(button, .button, select, summary) { min-height: 44px !important; }
+  .status-pill, .badge, .eyebrow, .meta-label { font-size: .75rem; }
+  .admin-task-grid { display: grid; }
+  .app-main-content { overflow-wrap: anywhere; }
+}
+
+.booking-price-fields { margin: 0; padding: 0; border: 0; min-width: 0; }

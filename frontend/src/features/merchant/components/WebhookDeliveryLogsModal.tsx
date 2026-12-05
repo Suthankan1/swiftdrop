@@ -160,7 +160,7 @@ export function WebhookDeliveryLogsModal({
                       <td>
                         <span className={getStatusPillClass(item.status)}>{item.status}</span>
                       </td>
-                      <td>{item.attemptCount} of 5</td>
+                      <td>{item.attemptCount}</td>
                       <td>
                         {item.lastHttpStatusCode ? (
                           <code>{item.lastHttpStatusCode}</code>
@@ -197,7 +197,7 @@ export function WebhookDeliveryLogsModal({
 
         <div className="logs-security-footer">
           <p className="muted">
-            <em>Privacy Note:</em> Third-party response bodies are intentionally omitted per architectural security decision DEC-COM-04 to prevent sensitive customer data leakage and payload injection.
+            <em>Privacy Note:</em> Response contents are private. The log shows the outcome of each delivery attempt.
           </p>
           <Button variant="secondary" onClick={onClose}>
             Close

@@ -19,6 +19,11 @@ import { Button } from '../../../components/ui/Button'
 
 export function MerchantEnrollmentPage() {
   const auth = useAuth()
+  return <EnrollmentWorkspace key={auth.snapshot.subject} />
+}
+
+function EnrollmentWorkspace() {
+  const auth = useAuth()
   const subject = auth.snapshot.subject
   const hasMerchantRole = auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('MERCHANT')
   const queryClient = useQueryClient()
@@ -111,7 +116,7 @@ export function MerchantEnrollmentPage() {
 
   async function handleRefreshSession() {
     try {
-      await auth.getAccessToken()
+      await auth.getAccessToken(true)
       await handleRefreshStatus()
     } catch {
       // Ignore
@@ -134,19 +139,26 @@ export function MerchantEnrollmentPage() {
     return (
       <div className="page-container merchant-enrollment-page">
         <FeedbackState title="Checking enrollment standing" tone="loading">
-          Retrieving merchant enrollment details from Accounts Service...
+          Checking your application…
         </FeedbackState>
       </div>
     )
+  }
+
+  if (!merchantData && merchantQuery.isError && !userProfileQuery.data) {
+    return <FeedbackState title="Application status unavailable" tone="error"
+      action={<Button onClick={() => void handleRefreshStatus()}>Check status</Button>}>
+      We could not check your existing application. Try again before submitting.
+    </FeedbackState>
   }
 
   return (
     <div className="page-container merchant-enrollment-page">
       <header className="page-heading">
         <p className="eyebrow">Merchant onboarding</p>
-        <h1>Commercial logistics.<br />Join SwiftDrop.</h1>
+        <h1>Register a business</h1>
         <p className="muted">
-          Connect your retail or warehouse operation to SwiftDrop's fast, verified delivery network.
+          Apply to book and track deliveries for your business.
         </p>
       </header>
 
@@ -175,11 +187,11 @@ export function MerchantEnrollmentPage() {
             <dt>1. Submit Application</dt>
             <dd>Enter your registered business legal name and commercial identifier.</dd>
             <dt>2. Administrative Review</dt>
-            <dd>SwiftDrop administrators verify your commercial standing (1–2 business days).</dd>
-            <dt>3. Automated Role Sync</dt>
+            <dd>A SwiftDrop administrator reviews the business details.</dd>
+            <dt>3. Refresh access</dt>
             <dd>Once approved, your account gets access to the merchant tools.</dd>
-            <dt>4. API &amp; Dispatch Access</dt>
-            <dd>Unlock machine API keys, batch parcel intake, and webhook event delivery.</dd>
+            <dt>4. Start shipping</dt>
+            <dd>Enter one order or upload several from a file.</dd>
           </dl>
 
           <div className="sidebar-actions">
@@ -189,15 +201,7 @@ export function MerchantEnrollmentPage() {
             >
               Sign out
             </Button>
-            {merchantData && (
-              <Button
-                variant="secondary"
-                onClick={() => { void handleRefreshStatus() }}
-                disabled={userProfileQuery.isFetching || merchantQuery.isFetching}
-              >
-                Refresh status
-              </Button>
-            )}
+
           </div>
         </aside>
       </div>

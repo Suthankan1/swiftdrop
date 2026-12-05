@@ -18,10 +18,6 @@ const messages = {
   'session-expired': 'Your session expired. Please sign in again.',
 }
 
-const sessionMotionQuery = '(prefers-reduced-motion: no-preference)'
-// The trip takes 5.2 seconds. Bound the wait if the browser misses the animation event.
-const sessionTripFallbackMs = 6_000
-
 export function LoginPage() {
   const auth = useAuth()
   const location = useLocation()
@@ -85,7 +81,7 @@ export function LoginPage() {
             >
               <p style={{ fontWeight: 600, marginBottom: '6px', color: '#b78103' }}>Role Assignment Pending</p>
               <p className="muted" style={{ fontSize: '14px', margin: 0 }}>
-                Your account is authenticated, but no workspace roles (Customer, Merchant, Courier, Dispatcher, or Admin) have been assigned to your profile yet. Please contact your system administrator or sign out below.
+                You’re signed in. Ask your administrator to give you access to a workspace. <Link to="/tracking">Track a parcel</Link>
               </p>
             </div>
           ) : (
@@ -159,35 +155,7 @@ export function LogoutPage() {
 export function ProtectedRoute({ role, anyOf }: { role?: SwiftDropRole; anyOf?: readonly SwiftDropRole[] }) {
   const { snapshot } = useAuth()
   const location = useLocation()
-  const trip = useRef<HTMLDivElement>(null)
-  const [waitingForTrip, setWaitingForTrip] = useState(() =>
-    snapshot.status === 'loading' && globalThis.matchMedia?.(sessionMotionQuery).matches === true,
-  )
-
-  useEffect(() => {
-    if (!waitingForTrip) return
-
-    const motion = window.matchMedia(sessionMotionQuery)
-    const vanDrive = trip.current
-    const stopWaiting = () => setWaitingForTrip(false)
-    const onTripIteration = (event: AnimationEvent) => {
-      if (event.target === vanDrive && event.animationName === 'session-loading-delivery') stopWaiting()
-    }
-    const onMotionChange = (event: MediaQueryListEvent) => {
-      if (!event.matches) stopWaiting()
-    }
-    vanDrive?.addEventListener('animationiteration', onTripIteration)
-    motion.addEventListener('change', onMotionChange)
-    const fallback = window.setTimeout(stopWaiting, sessionTripFallbackMs)
-
-    return () => {
-      vanDrive?.removeEventListener('animationiteration', onTripIteration)
-      motion.removeEventListener('change', onMotionChange)
-      window.clearTimeout(fallback)
-    }
-  }, [waitingForTrip])
-
-  if (snapshot.status === 'loading' || waitingForTrip) {
+  if (snapshot.status === 'loading') {
     return (
       <div className="session-loading">
         <div className="session-loading-indicator" role="status">
@@ -196,7 +164,7 @@ export function ProtectedRoute({ role, anyOf }: { role?: SwiftDropRole; anyOf?: 
             <span className="session-loading-porch" />
             <span className="session-loading-parcel session-loading-pickup" />
             <span className="session-loading-parcel session-loading-dropoff" />
-            <div className="session-loading-drive" ref={trip}>
+            <div className="session-loading-drive">
               <div className="session-loading-van">
                 <img src={sessionVan} alt="" width={192} height={96} />
               </div>

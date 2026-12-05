@@ -1,3 +1,4 @@
+import { packagePresets } from '../../customer/components/packagePresets'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type InputHTMLAttributes } from 'react'
 import { Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -12,14 +13,14 @@ import type { QuoteResponse } from '../../customer/api/pricingContracts'
 import { formatCurrency } from '../../customer/components/customerUiUtils'
 import {
   bookMerchantOrder,
-  merchantOrderProblem,
+  merchantOrderIssue,
   newBookingAttempt,
   type BookingAttempt,
   type MerchantOrderInput,
 } from '../api/merchantBooking'
 import './MerchantNewOrder.css'
 
-const phoneError = 'Recipient phone must be a valid phone number.'
+
 const quoteTime = new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Colombo',
 })
@@ -44,11 +45,14 @@ export function MerchantNewOrderPage() {
   })
   const [form, setForm] = useState(EMPTY)
   const [problem, setProblem] = useState<string | null>(null)
+  const [invalidField, setInvalidField] = useState<keyof MerchantOrderInput | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [booked, setBooked] = useState<ParcelDetailResponse | null>(null)
   const [quote, setQuote] = useState<QuoteResponse | null>(null)
   const attempt = useRef<BookingAttempt | null>(null)
   const busy = useRef(false)
+  const command = useRef<AbortController | null>(null)
+  useEffect(() => () => command.current?.abort(), [])
   const [uncertain, setUncertain] = useState(false)
 
   const [now, setNow] = useState(Date.now)
@@ -75,8 +79,19 @@ export function MerchantNewOrderPage() {
   const set = (field: keyof typeof EMPTY) => (event: { target: { value: string } }) => {
     attempt.current = null // a changed order needs a fresh quote and idempotency key
     setQuote(null)
+    setInvalidField(null)
     setProblem(null)
     setForm(current => ({ ...current, [field]: event.target.value }))
+  }
+
+  if (!quote && zones.isSuccess) {
+    const removed = (['pickupZone', 'dropoffZone'] as const).filter(field =>
+      form[field] && !zones.data.some(area => area.zoneCode === form[field]))
+    if (removed.length) {
+      setForm({ ...form, ...Object.fromEntries(removed.map(field => [field, ''])) })
+      setInvalidField(removed[0]!)
+      setProblem('This delivery area is no longer available. Choose another area.')
+    }
   }
 
   const order: MerchantOrderInput = {
@@ -90,15 +105,19 @@ export function MerchantNewOrderPage() {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (busy.current) return
-    const invalid = merchantOrderProblem(order)
+    const invalid = merchantOrderIssue(order)
     if (invalid) {
-      setProblem(invalid)
-      if (invalid === phoneError) document.getElementById('new-order-recipientPhone')?.focus()
+      setProblem(invalid.message)
+      setInvalidField(invalid.field)
+      document.getElementById(`new-order-${invalid.field}`)?.focus()
       return
     }
+    setInvalidField(null)
     setProblem(null)
     busy.current = true
     setSubmitting(true)
+    const controller = new AbortController()
+    command.current = controller
     try {
       if (!quote || (!uncertain && (quote.isExpired || !(expiresAt > Date.now())))) {
         // If the quote expired just before confirmation, refresh the price without booking.
@@ -107,18 +126,22 @@ export function MerchantNewOrderPage() {
           pickupZone: order.pickupZone, dropoffZone: order.dropoffZone, weightKg: order.weightKg,
           lengthCm: order.lengthCm, widthCm: order.widthCm, heightCm: order.heightCm,
           serviceTier: order.serviceTier,
-        })
+        }, controller.signal)
+        controller.signal.throwIfAborted()
         setNow(Date.now())
         setQuote(priced)
         attempt.current = { ...newBookingAttempt(), quoteId: priced.quoteId }
         return
       }
       attempt.current ??= { ...newBookingAttempt(), quoteId: quote.quoteId }
-      setBooked(await bookMerchantOrder(apis, order, attempt.current))
+      const parcel = await bookMerchantOrder(apis, order, attempt.current, controller.signal)
+      controller.signal.throwIfAborted()
+      setBooked(parcel)
       setQuote(null)
       attempt.current = null
       setUncertain(false)
     } catch (error) {
+      if (controller.signal.aborted) return
       const definite = error instanceof PricingError ||
         (error instanceof DeliveryError && ['validation-error', 'forbidden', 'expired'].includes(error.kind))
       if (definite) { attempt.current = null; setQuote(null) }
@@ -130,7 +153,8 @@ export function MerchantNewOrderPage() {
       if (error instanceof DeliveryError && error.kind === 'auth-required') await auth.handleSessionExpiry()
     } finally {
       busy.current = false
-      setSubmitting(false)
+      command.current = null
+      if (!controller.signal.aborted) setSubmitting(false)
     }
   }
 
@@ -139,7 +163,7 @@ export function MerchantNewOrderPage() {
   const speed = form.serviceTier === 'EXPRESS' ? 'Same Day' : 'Standard'
   const field = (label: string, name: keyof typeof EMPTY, props: InputHTMLAttributes<HTMLInputElement> = {}) => {
     const id = `new-order-${name}`
-    const error = name === 'recipientPhone' && problem === phoneError
+    const error = name === invalidField && !!problem
     return (
       <div className="form-group">
         <label htmlFor={id}>{label}</label>
@@ -149,10 +173,10 @@ export function MerchantNewOrderPage() {
           value={form[name]}
           onChange={set(name)}
           aria-invalid={error || undefined}
-          aria-describedby={error ? `${id}-error` : undefined}
           {...props}
+          aria-describedby={[props['aria-describedby'], error ? `${id}-error` : null].filter(Boolean).join(' ') || undefined}
         />
-        {error && <p id={`${id}-error`} className="new-order-field-error" role="alert">{phoneError}</p>}
+        {error && <p id={`${id}-error`} className="new-order-field-error" role="alert">{problem}</p>}
       </div>
     )
   }
@@ -160,14 +184,16 @@ export function MerchantNewOrderPage() {
     <div className="new-order-route-fields">
       <div className="form-group">
         <label htmlFor={`new-order-${zoneField}`}>{label} zone</label>
-        <select id={`new-order-${zoneField}`} className="form-control" value={form[zoneField]} onChange={set(zoneField)} disabled={!zoneOptions.length} required>
+        <select id={`new-order-${zoneField}`} className="form-control" value={form[zoneField]} onChange={set(zoneField)} disabled={!zoneOptions.length} aria-invalid={invalidField === zoneField} aria-describedby={invalidField === zoneField ? `new-order-${zoneField}-error` : undefined} required>
           <option value="">{zones.isPending ? 'Loading zones...' : 'Select a zone'}</option>
           {zoneOptions.map(zone => <option key={zone.zoneCode} value={zone.zoneCode}>{zone.name}</option>)}
         </select>
+        {invalidField === zoneField && <p id={`new-order-${zoneField}-error`} role="alert">{problem}</p>}
       </div>
       <div className="form-group">
         <label htmlFor={`new-order-${addressField}`}>{label} address</label>
-        <textarea id={`new-order-${addressField}`} className="form-control" rows={2} maxLength={2000} value={form[addressField]} onChange={set(addressField)} required />
+        <textarea id={`new-order-${addressField}`} className="form-control" rows={2} maxLength={2000} value={form[addressField]} onChange={set(addressField)} aria-invalid={invalidField === addressField} aria-describedby={invalidField === addressField ? `new-order-${addressField}-error` : undefined} required />
+        {invalidField === addressField && <p id={`new-order-${addressField}-error`} role="alert">{problem}</p>}
       </div>
     </div>
   )
@@ -176,6 +202,7 @@ export function MerchantNewOrderPage() {
     setBooked(null)
     setQuote(null)
     setForm(EMPTY)
+    setInvalidField(null)
     setProblem(null)
     setUncertain(false)
     setCopyStatus('')
@@ -223,13 +250,14 @@ export function MerchantNewOrderPage() {
       ) : (
         <form className="new-order-grid" onSubmit={event => void submit(event)} noValidate aria-busy={submitting}>
           <div className="new-order-main">
+            {!quote && zones.isSuccess && !zoneOptions.length && <p role="status">No delivery areas available.</p>}
             {zones.isError && (
               <div className="feedback-banner is-error" role="alert">
                 <span>Delivery zones could not be loaded.</span>
                 <Button variant="secondary" size="sm" disabled={zones.isFetching} onClick={() => void zones.refetch()}>Retry</Button>
               </div>
             )}
-            {!quote && problem && problem !== phoneError && <p className="form-error-banner" role="alert">{problem}</p>}
+            {!quote && problem && !invalidField && <p className="form-error-banner" role="alert">{problem}</p>}
             {quote ? (
               <section className="card new-order-review" aria-labelledby="new-order-review-heading">
                 <h2 id="new-order-review-heading" ref={stageHeading} tabIndex={-1}>Review your quote</h2>
@@ -258,23 +286,28 @@ export function MerchantNewOrderPage() {
                   <h2>Recipient</h2>
                   <fieldset className="new-order-fields" aria-label="Recipient details" disabled={submitting}>
                     {field('Recipient name', 'recipientName', { maxLength: 255, required: true, autoComplete: 'off' })}
-                    {field('Recipient phone', 'recipientPhone', { maxLength: 25, required: true, type: 'tel', autoComplete: 'off' })}
-                    {field('Your order reference', 'merchantReference', { maxLength: 255, required: true })}
+                    {field('Recipient phone', 'recipientPhone', { maxLength: 25, required: true, type: 'tel', autoComplete: 'off', 'aria-describedby': 'order-phone-hint' })}
+                    <small id="order-phone-hint">Example phone number: +94771234567</small>
+                    {field('Your order or invoice number', 'merchantReference', { placeholder: 'e.g. INV-1001', maxLength: 255, required: true })}
+                    <small>SwiftDrop gives each booked parcel its own tracking number.</small>
                     <details className="new-order-note" open={Boolean(form.deliveryNotes) || undefined}>
                       <summary>Add delivery note</summary>
                       <label htmlFor="new-order-deliveryNotes">Delivery notes (optional)</label>
-                      <textarea id="new-order-deliveryNotes" className="form-control" rows={2} maxLength={2000} value={form.deliveryNotes} onChange={set('deliveryNotes')} />
+                      <textarea id="new-order-deliveryNotes" className="form-control" rows={2} maxLength={2000} value={form.deliveryNotes} onChange={set('deliveryNotes')} aria-invalid={invalidField === 'deliveryNotes'} />
+                      {invalidField === 'deliveryNotes' && <p role="alert">{problem}</p>}
                     </details>
                   </fieldset>
                 </section>
                 <section className="card new-order-section">
                   <h2>Parcel</h2>
+                    <div aria-label="Package presets">{packagePresets.map(preset => <Button key={preset.label} type="button" variant="tonal" size="sm" disabled={submitting}
+                      onClick={() => { setProblem(null); setInvalidField(null); attempt.current = null; setForm(current => ({ ...current, weightKg: preset.weight, lengthCm: preset.l, widthCm: preset.w, heightCm: preset.h })) }}>{preset.label} · {preset.l} × {preset.w} × {preset.h} cm</Button>)}</div>
                   <fieldset className="new-order-parcel" aria-label="Parcel details" disabled={submitting}>
                     <div className="new-order-measurements">
                       {field('Weight (kg)', 'weightKg', { type: 'number', min: 0.01, max: 30, step: 0.01, inputMode: 'decimal' })}
-                      {field('Length (cm)', 'lengthCm', { type: 'number', min: 1, max: 300, step: 1 })}
-                      {field('Width (cm)', 'widthCm', { type: 'number', min: 1, max: 300, step: 1 })}
-                      {field('Height (cm)', 'heightCm', { type: 'number', min: 1, max: 300, step: 1 })}
+                      {field('Length (cm)', 'lengthCm', { type: 'number', min: 1, max: 150, step: 1 })}
+                      {field('Width (cm)', 'widthCm', { type: 'number', min: 1, max: 150, step: 1 })}
+                      {field('Height (cm)', 'heightCm', { type: 'number', min: 1, max: 150, step: 1 })}
                     </div>
                     <fieldset className="new-order-speed">
                       <legend>Delivery speed</legend>
@@ -306,7 +339,7 @@ export function MerchantNewOrderPage() {
             {quote && problem && <p className="form-error-banner" role="alert">{problem}</p>}
             <Button type="submit" fullWidth isLoading={submitting} disabled={!quote && !zoneOptions.length} rightIcon={<ArrowRightIcon />}
               loadingText={quote && (!expired || uncertain) ? 'Booking...' : 'Getting price...'}>
-              {uncertain ? 'Retry confirmed order' : !quote ? 'Review price' : expired ? 'Get fresh quote' : 'Confirm and book order'}
+              {uncertain ? 'Retry this booking' : !quote ? 'Review price' : expired ? 'Get fresh quote' : 'Confirm and book order'}
             </Button>
           </aside>
         </form>

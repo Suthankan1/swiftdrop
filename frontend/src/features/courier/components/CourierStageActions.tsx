@@ -319,9 +319,9 @@ export function CourierStageActions({
       <div className="section-heading-row">
         <div>
           <p className="eyebrow">Parcel lifecycle</p>
-          <h3 id="courier-stage-actions-heading">Stage and operational notes</h3>
+          <h3 id="courier-stage-actions-heading">{nextStage === 'DELIVERED' ? '2. Complete delivery' : 'Update delivery'}</h3>
         </div>
-        <span className="badge badge-version">Update {parcel.version}</span>
+        <details><summary>Technical details</summary>Update {parcel.version}</details>
       </div>
 
       {message && (
@@ -357,7 +357,7 @@ export function CourierStageActions({
               />
               {nextStage === 'DELIVERED' && (
                 <p className="muted" role="note">
-                  Completing delivery is terminal and requires a server-confirmed proof record.
+                  After the delivery photo is saved, you can mark this parcel delivered.
                 </p>
               )}
               <Button
@@ -376,14 +376,14 @@ export function CourierStageActions({
               </Button>
               {nextStage === 'DELIVERED' && !deliveryProofReady && (
                 <p className="field-error" role="status">
-                  Delivery completion is locked until proof metadata is verified by the server.
+                  Add a delivery photo above and wait for confirmation.
                 </p>
               )}
             </div>
           )}
 
           {failureReasons && (
-            <div className="stage-failure-panel">
+            <details className="stage-failure-panel"><summary>Couldn’t deliver?</summary>
               <FailedDeliveryReason
                 key={`${parcel.parcelId}-${parcel.currentStatus}`}
                 parcelId={parcel.parcelId}
@@ -398,7 +398,7 @@ export function CourierStageActions({
               {preparedFailure && (
                 <div className="terminal-confirmation-panel" role="note">
                   <p>
-                    Review and confirm this terminal action. Preparing metadata did not change the parcel.
+                    Check the reason, then confirm to record this delivery as failed.
                   </p>
                   <Button
                     type="button"
@@ -412,7 +412,7 @@ export function CourierStageActions({
                   </Button>
                 </div>
               )}
-            </div>
+            </details>
           )}
         </>
       )}

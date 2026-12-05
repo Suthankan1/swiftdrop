@@ -173,7 +173,7 @@ export class AuthSession {
       return true
     } catch { this.expire(); return false }
   }
-  getAccessToken: AuthIntegration['getAccessToken'] = async () => (await this.renew(false)) ? this.client.token ?? null : null
+  getAccessToken: AuthIntegration['getAccessToken'] = async (forceRefresh = false) => (await this.renew(forceRefresh)) ? this.client.token ?? null : null
   handleSessionExpiry = async () => { this.expire() }
   login = async (returnUrl?: string) => { await this.enter('login', returnUrl) }
   register = async (returnUrl?: string) => { await this.enter('register', returnUrl) }

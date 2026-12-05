@@ -83,6 +83,22 @@ function isDashboard(v: unknown): v is DispatcherDashboard {
 export function createDispatcherApi({ getAccessToken, gatewayUrl = getApiGatewayUrl(), fetch: request = globalThis.fetch, timeoutMs = 10_000 }: {
   getAccessToken: () => Promise<string | null>; gatewayUrl?: string; fetch?: typeof fetch; timeoutMs?: number
 }) {
+  async function readObject(path: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const token = await getAccessToken()
+    signal?.throwIfAborted()
+    if (!token?.trim()) throw new DispatcherError('auth-required')
+    const response = await request(`${gatewayUrl.replace(/\/$/, '')}${path}`, {
+      method: 'GET', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      cache: 'no-store', credentials: 'omit', redirect: 'error', signal,
+    })
+    if (response.status === 401) throw new DispatcherError('auth-required')
+    if (response.status === 403) throw new DispatcherError('forbidden')
+    if (!response.ok) throw new DispatcherError('unavailable')
+    const data: unknown = await response.json()
+    if (!isRecord(data)) throw new DispatcherError('invalid-response')
+    return data
+  }
+
   async function post(path: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
     const controller = new AbortController()
     const abort = () => controller.abort()
@@ -164,48 +180,23 @@ export function createDispatcherApi({ getAccessToken, gatewayUrl = getApiGateway
         !integer(result.newParcelVersion) || result.newParcelVersion <= command.expectedVersion) throw new DispatcherError('invalid-response')
       return result as unknown as AssignmentResponse
     },
-    async getCourierAssignments(courierSub: string, signal?: AbortSignal): Promise<Array<{ assignmentId: string; parcelId: string; courierSub: string; active: boolean; assignedAt: string }>> {
-      const token = await getAccessToken()
-      if (!token?.trim()) throw new DispatcherError('auth-required')
-      try {
-        const response = await request(`${gatewayUrl.replace(/\/$/, '')}/api/v1/assignments?activeOnly=true&size=100`, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-          credentials: 'omit',
-          cache: 'no-store',
-          redirect: 'error',
-          signal,
-        })
-        if (!response.ok) return []
-        const data = await response.json()
-        const items = isRecord(data) && Array.isArray(data.items)
-          ? data.items
-          : (isRecord(data) && Array.isArray(data.content) ? data.content : [])
-        return items.filter((a: unknown): a is { assignmentId: string; parcelId: string; courierSub: string; active: boolean; assignedAt: string } =>
-          isRecord(a) && a.courierSub === courierSub && a.active === true && typeof a.parcelId === 'string'
-        )
-      } catch {
-        return []
+    async getCourierAssignments(courierSub: string, signal?: AbortSignal) {
+      const items = new Map<string, { assignmentId: string; parcelId: string; assignedAt: string }>()
+      for (let page = 0; page < 50; page++) {
+        const data = await readObject(`/api/v1/assignments?activeOnly=true&page=${page}&size=100`, signal)
+        if (!Array.isArray(data.items) || typeof data.hasNext !== 'boolean') throw new DispatcherError('invalid-response')
+        for (const row of data.items) {
+          if (!isRecord(row) || typeof row.courierSub !== 'string' || typeof row.active !== 'boolean') throw new DispatcherError('invalid-response')
+          if (row.courierSub !== courierSub || !row.active) continue
+          if (typeof row.assignmentId !== 'string' || typeof row.parcelId !== 'string' || typeof row.assignedAt !== 'string') throw new DispatcherError('invalid-response')
+          items.set(row.assignmentId, { assignmentId: row.assignmentId, parcelId: row.parcelId, assignedAt: row.assignedAt })
+        }
+        if (!data.hasNext) return { items: [...items.values()], partial: false }
       }
+      return { items: [...items.values()], partial: true }
     },
-    async getParcel(parcelId: string, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
-      const token = await getAccessToken()
-      if (!token?.trim()) return null
-      try {
-        const response = await request(`${gatewayUrl.replace(/\/$/, '')}/api/v1/parcels/${parcelId}`, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-          credentials: 'omit',
-          cache: 'no-store',
-          redirect: 'error',
-          signal,
-        })
-        if (!response.ok) return null
-        const data = await response.json()
-        return isRecord(data) ? data : null
-      } catch {
-        return null
-      }
+    getParcel(parcelId: string, signal?: AbortSignal) {
+      return readObject(`/api/v1/parcels/${encodeURIComponent(parcelId)}`, signal)
     },
     async getParcelList(params: { page?: number; size?: number } = {}, signal?: AbortSignal): Promise<ParcelListResponse> {
       const token = await getAccessToken()

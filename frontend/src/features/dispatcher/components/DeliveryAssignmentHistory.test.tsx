@@ -195,7 +195,7 @@ describe('DeliveryAssignmentHistory Component', () => {
     renderComponent()
     expect(await screen.findByText('SWD-20261124-AAA')).toBeInTheDocument()
 
-    const courierInput = screen.getByLabelText('Courier Sub')
+    const courierInput = screen.getByLabelText('Courier ID')
     await user.type(courierInput, 'john')
 
     expect(screen.getByText('SWD-20261124-AAA')).toBeInTheDocument()
@@ -309,7 +309,7 @@ describe('DeliveryAssignmentHistory Component', () => {
     expect(await screen.findByText('SWD-20261124-AAA')).toBeInTheDocument()
   })
 
-  it('resets page to 0 when filters change', async () => {
+  it('filters the loaded page by tracking number', async () => {
     const user = userEvent.setup()
     renderComponent()
     expect(await screen.findByText('SWD-20261124-AAA')).toBeInTheDocument()
@@ -317,7 +317,6 @@ describe('DeliveryAssignmentHistory Component', () => {
     const searchInput = screen.getByLabelText('Tracking Number')
     await user.type(searchInput, 'XYZ')
 
-    // Page reset is internally executed on change
     expect(screen.queryByText('SWD-20261124-AAA')).not.toBeInTheDocument()
     expect(screen.getByText('No parcel records found.')).toBeInTheDocument()
   })
@@ -375,6 +374,6 @@ describe('DeliveryAssignmentHistory Component', () => {
 
   it('displays note regarding server-side filtering limitation', async () => {
     renderComponent()
-    expect(await screen.findByText(/Server-side parcel filtering is not currently supported/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Filters apply to the parcels loaded on this page \(2\)/i)).toBeInTheDocument()
   })
 })

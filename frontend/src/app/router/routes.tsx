@@ -1,4 +1,5 @@
-import { Navigate, Route, Routes } from 'react-router'
+import { AdminNav } from '../../features/admin/components/AdminNav'
+import { Navigate, Outlet, Route, Routes } from 'react-router'
 import { AppLayout } from '../../components/layout/AppLayout'
 import { AdminPage } from '../../features/admin/pages/AdminPage'
 import { PricingAdminPage } from '../../features/admin/pages/PricingAdminPage'
@@ -64,6 +65,7 @@ export function AppRoutes() {
           <Route path="dispatcher/reports" element={<ReportsPage audience="DISPATCHER" />} />
         </Route>
         <Route element={<ProtectedRoute role="ADMIN" />}>
+          <Route element={<><AdminNav /><Outlet /></>}>
           <Route path="admin" element={<AdminPage />} />
           <Route path="admin/users" element={<UserStaffPage section="users" />} />
           <Route path="admin/staff" element={<UserStaffPage section="staff" />} />
@@ -71,6 +73,7 @@ export function AppRoutes() {
           <Route path="admin/merchants" element={<MerchantReviewPage />} />
           <Route path="admin/pricing" element={<PricingAdminPage />} />
           <Route path="admin/reports" element={<ReportsPage audience="ADMIN" />} />
+          </Route>
         </Route>
         <Route path="login" element={<LoginPage />} />
         <Route path="auth/callback" element={<CallbackPage />} />

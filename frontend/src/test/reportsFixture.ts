@@ -49,5 +49,5 @@ export function graphqlFetch(handlers: { deliveryStats?: GraphqlHandler; adminDa
   }
 }
 export function requestBodies(mock: { mock: { calls: unknown[][] } }) {
-  return mock.mock.calls.map(call => JSON.parse(String((call[1] as RequestInit).body)) as { query: string; variables?: { filter?: Record<string, unknown> } })
+  return mock.mock.calls.filter(call => String(call[0]).endsWith('/graphql')).map(call => JSON.parse(String((call[1] as RequestInit).body)) as { query: string; variables?: { filter?: Record<string, unknown> } })
 }
