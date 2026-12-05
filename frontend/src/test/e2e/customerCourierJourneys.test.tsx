@@ -292,10 +292,11 @@ describe('SWIFTDROP N10-QA-02: Customer Booking, Courier Completion and Live Tra
     )
 
     // Form inputs rendered
-    expect(await screen.findByRole('heading', { name: /delivery quote & booking dispatch/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /send a parcel/i })).toBeInTheDocument()
 
     // Request quote
-    const quoteButton = screen.getByRole('button', { name: /calculate delivery quote/i })
+    await chooseDeliveryAreas(user)
+    const quoteButton = screen.getByRole('button', { name: /get price/i })
     await user.click(quoteButton)
 
     // Verify quote amounts and currency (AC-02)
@@ -316,7 +317,7 @@ describe('SWIFTDROP N10-QA-02: Customer Booking, Courier Completion and Live Tra
     await user.type(recipientPhoneInput, '+94771234567')
 
     // Confirm Booking (AC-03)
-    const bookButton = screen.getByRole('button', { name: /confirm & book delivery/i })
+    const bookButton = screen.getByRole('button', { name: /book delivery for/i })
     await user.click(bookButton)
 
     // Navigates to confirmed page
@@ -451,7 +452,7 @@ describe('SWIFTDROP N10-QA-02: Customer Booking, Courier Completion and Live Tra
     expect(await screen.findByRole('heading', { name: /dispatcher workspace/i })).toBeInTheDocument()
 
     // Unassigned parcel visible & select button available
-    const selectBtn = await screen.findByRole('button', { name: `Select ${TEST_PARCEL_A.trackingNumber}` })
+    const selectBtn = await screen.findByRole('button', { name: `Choose courier for ${TEST_PARCEL_A.trackingNumber}` })
     await user.click(selectBtn)
 
     // Select Courier A from dropdown
@@ -600,10 +601,10 @@ describe('SWIFTDROP N10-QA-02: Customer Booking, Courier Completion and Live Tra
     )
 
     // Courier workspace loads
-    expect(await screen.findByRole('heading', { name: /ready for your next route/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /my deliveries/i })).toBeInTheDocument()
 
     // Assignment card visible with parcel snippet
-    const viewButton = await screen.findByRole('button', { name: new RegExp(`view parcel details for ${TEST_PARCEL_A.parcelId.slice(0, 8)}`, 'i') })
+    const viewButton = await screen.findByRole('button', { name: new RegExp(`open delivery ${TEST_PARCEL_A.trackingNumber}`, 'i') })
     await user.click(viewButton)
 
     // 1. Confirm Pickup (CREATED -> PICKED_UP)
@@ -733,7 +734,7 @@ describe('SWIFTDROP N10-QA-02: Customer Booking, Courier Completion and Live Tra
 
     // Modal opens & establishes SSE stream
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    expect(await screen.findByText('Live stream active')).toBeInTheDocument()
+    expect(await screen.findByText('Live updates on')).toBeInTheDocument()
 
     // Live SSE event arrives and transitions milestone to Delivered (AC-09)
     await waitFor(() => {
@@ -998,7 +999,8 @@ describe('SWIFTDROP N10-QA-02: Customer Booking, Courier Completion and Live Tra
     await user.clear(weightField)
     await user.type(weightField, '45.0') // exceeds max 30.0 kg
 
-    const submitBtn = screen.getByRole('button', { name: /calculate delivery quote/i })
+    await chooseDeliveryAreas(user)
+    const submitBtn = screen.getByRole('button', { name: /get price/i })
     await user.click(submitBtn)
 
     // Validation error feedback visible
@@ -1034,3 +1036,9 @@ describe('SWIFTDROP N10-QA-02: Customer Booking, Courier Completion and Live Tra
     expect(sanitized).toContain('X-Keycloak-Secret: [REDACTED]')
   })
 })
+
+async function chooseDeliveryAreas(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findAllByRole('option', { name: /ZONE_1/ })
+  await user.selectOptions(screen.getByLabelText(/pickup zone/i), 'ZONE_1')
+  await user.selectOptions(screen.getByLabelText(/dropoff zone/i), 'ZONE_2')
+}

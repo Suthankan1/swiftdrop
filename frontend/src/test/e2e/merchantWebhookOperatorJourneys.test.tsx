@@ -335,7 +335,7 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       expect(screen.getByRole('heading', { name: /Alpha Logistics PLC/i })).toBeInTheDocument()
 
       // 2. Summary Metric Cards
-      expect(within(screen.getByRole('button', { name: /^all /i })).getByText('4')).toBeInTheDocument()
+      expect(within(screen.getByRole('button', { name: /^total business orders /i })).getByText('4')).toBeInTheDocument()
       expect(within(screen.getByRole('button', { name: /^in progress/i })).getByText('2')).toBeInTheDocument()
       expect(within(screen.getByRole('button', { name: /^delivered/i })).getByText('1')).toBeInTheDocument()
       expect(within(screen.getByRole('button', { name: /^failed/i })).getByText('1')).toBeInTheDocument()
@@ -386,7 +386,7 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       expect(screen.getByText('SWD-20261028-A103')).toBeInTheDocument()
 
       // Reset to ALL
-      const allFilterBtn = screen.getByRole('button', { name: /^all /i })
+      const allFilterBtn = screen.getByRole('button', { name: /^total business orders /i })
       await user.click(allFilterBtn)
       expect(screen.getByText('SWD-20261028-A101')).toBeInTheDocument()
       expect(screen.getByText('SWD-20261028-A104')).toBeInTheDocument()
@@ -464,7 +464,7 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       await user.click(viewDetailLink)
 
       // Verifies Navigation to /merchant/orders/parcel-alpha-101
-      expect(await screen.findByRole('heading', { name: /commercial order details/i })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: /order details/i })).toBeInTheDocument()
       expect(await screen.findByText('SWD-20261028-A101')).toBeInTheDocument()
       expect(screen.getByText('10 Galle Road, Colombo 03')).toBeInTheDocument()
       expect(screen.getByText('45 Kandy Road, Peradeniya')).toBeInTheDocument()
@@ -473,7 +473,7 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       // Back navigation button returns to /merchant/orders
       const backBtn = screen.getByRole('link', { name: /back to orders dashboard/i })
       await user.click(backBtn)
-      expect(await screen.findByRole('button', { name: /^all /i })).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: /^total business orders /i })).toBeInTheDocument()
     })
 
     it('AC-MO-05: Direct deep linking to nonexistent order displays 404 state', async () => {
@@ -767,9 +767,9 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
 
       expect(await screen.findByRole('heading', { name: /administration workspace/i })).toBeInTheDocument()
       expect(screen.getByRole('link', { name: /review merchant applications/i })).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /browse account users/i })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /give a user staff access/i })).toBeInTheDocument()
       expect(screen.getByRole('link', { name: /manage staff profiles/i })).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: /manage zones and pricing/i })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /manage zones and prices/i })).toBeInTheDocument()
     })
 
     it('AC-OP-02: Non-admin roles (MERCHANT, DISPATCHER, CUSTOMER) denied from /admin with Access Unavailable', async () => {
