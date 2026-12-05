@@ -42,7 +42,7 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     expect(screen.getByRole('dialog', { name: /swiftdrop help assistant/i })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'SwiftDrop Help Assistant' })).toBeInTheDocument()
     expect(screen.getByText(/i am your swiftdrop logistics assistant/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /track parcel swd-20261026-a1b2c3/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /track my parcel/i })).toBeInTheDocument()
   })
 
   it('dismisses when clicking close button or pressing Escape key', async () => {
@@ -106,6 +106,14 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     )
   })
 
+  it('asks for missing price inputs without submitting invented measurements', async () => {
+    const user = userEvent.setup()
+    renderAssistant()
+    await user.click(screen.getByRole('button', { name: /open help assistant/i }))
+    await user.click(screen.getByRole('button', { name: 'Get a delivery price' }))
+    expect(await screen.findByText(/enter the pickup and delivery area codes/i)).toBeInTheDocument()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
   it('executes rate quote calculation tool with live backend API call', async () => {
     const user = userEvent.setup()
     const mockQuoteResponse = {
@@ -137,7 +145,7 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     await user.click(screen.getByRole('button', { name: /open help assistant/i }))
 
     const input = screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i })
-    await user.type(input, 'quote for 2.5kg from ZONE_1 to ZONE_2')
+    await user.type(input, 'quote for 2.5kg from ZONE_1 to ZONE_2 25x20x15 cm')
     await user.click(screen.getByRole('button', { name: 'Send' }))
 
     await waitFor(() => {
@@ -250,7 +258,7 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
       const chat = vi.fn<AssistantApi['chat']>()
       renderWith({ status: async () => ({ enabled: false }), chat })
       await user.click(screen.getByRole('button', { name: /open help assistant/i }))
-      await waitFor(() => expect(screen.getByText(/Not a generative AI/)).toBeInTheDocument())
+      await waitFor(() => expect(screen.getByText(/Quick help/)).toBeInTheDocument())
       expect(chat).not.toHaveBeenCalled()
     })
   })

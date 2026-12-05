@@ -167,6 +167,7 @@ function MainNavigation() {
               {activeWorkspace.label} <span aria-hidden="true">&#8599;</span>
             </NavLink>
           )}
+          {auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('ADMIN') && activeWorkspace?.id !== 'dispatcher' && <NavLink to="/dispatcher" className="nav-link" onClick={() => setMenuOpen(false)}>Dispatch</NavLink>}
           {/* Switch Workspace menu for multi-role accounts */}
           {isAuthenticated && switchableWorkspaces.length > 0 && (
             <div className="workspace-switcher-container" ref={switcherRef}>
@@ -241,7 +242,6 @@ function MainNavigation() {
             <>
               <ButtonLink to="/login" variant="secondary" onClick={() => setMenuOpen(false)}>Sign in</ButtonLink>
               <ButtonLink to="/login?start=register" variant="primary" onClick={() => setMenuOpen(false)}>Create account</ButtonLink>
-              <ButtonLink to="/customer" variant="primary" onClick={() => setMenuOpen(false)}>Get started</ButtonLink>
             </>
           )}
           </div>
@@ -261,10 +261,12 @@ function SiteFooter() {
   const { snapshot } = useAuth()
   const isAuthenticated = snapshot.status === 'authenticated'
   const workspaces = [
-    { role: 'MERCHANT', to: '/merchant', label: 'Merchant hub' },
-    { role: 'COURIER', to: '/courier', label: 'Courier workspace' },
+    { role: 'MERCHANT', to: '/merchant', label: 'Merchant space' },
+    { role: 'COURIER', to: '/courier', label: 'Courier space' },
   ] as const satisfies readonly { role: SwiftDropRole; to: string; label: string }[]
-  const visibleWorkspaces = workspaces.filter((workspace) => canSeeWorkspace(snapshot, workspace.role))
+  const visibleWorkspaces = isAuthenticated
+    ? getAuthorizedWorkspaces(snapshot.roles).filter(workspace => workspace.role !== 'CUSTOMER').map(workspace => ({ to: workspace.path, label: workspace.label }))
+    : workspaces
   return (
     <footer className="site-footer">
       <div className="container">
@@ -304,6 +306,20 @@ function SiteFooter() {
 }
 
 export function AppLayout() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    const main = document.getElementById('main-content')
+    if (!main) return
+    const update = () => {
+      const heading = main.querySelector('h1')?.textContent?.trim() || 'Parcel delivery'
+      const title = `${heading} · SwiftDrop`
+      if (document.title !== title) document.title = title
+    }
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(main, { childList: true, subtree: true, characterData: true })
+    return () => observer.disconnect()
+  }, [pathname])
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Skip to content</a>

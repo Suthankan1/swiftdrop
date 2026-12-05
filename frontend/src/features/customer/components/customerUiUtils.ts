@@ -15,7 +15,7 @@ export function getStatusPresentation(status: string): StatusPresentation {
       return {
         label: 'Created',
         pillClass: 'status-pill status-pill-pending',
-        description: 'Booking recorded. Awaiting courier assignment.',
+        description: 'Parcel booked.',
         isTerminal: false,
         isSuccess: false,
         isFailed: false,

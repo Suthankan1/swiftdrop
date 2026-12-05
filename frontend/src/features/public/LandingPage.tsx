@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { Button } from '../../components/ui/Button'
+import { getAuthorizedWorkspaces } from '../../components/layout/navigation'
 import { useAuth } from '../../auth/context'
 import { ButtonLink } from '../../components/ui/ButtonLink'
 import { ArrowRightIcon, ArrowUpRightIcon, PauseIcon, PlayIcon, SearchIcon, StoreIcon, TruckIcon, UserIcon } from '../../components/ui/icons'
@@ -17,20 +18,20 @@ const PROMISES = ['Small parcels.', 'Big connections.', 'Thoughtfully delivered.
 
 const WORKSPACES = [
   {
-    tag: 'Customer Space', title: 'Personal & On-Demand', icon: <UserIcon />, to: '/customer', cta: 'Customer portal',
+    tag: 'Customer Space', title: 'Customer space', icon: <UserIcon />, to: '/customer', cta: 'Open Customer space',
     body: 'Instant quotes, one-click booking, live parcel updates and downloadable receipts.',
   },
   {
-    tag: 'Merchant Hub', title: 'Commercial Logistics', icon: <StoreIcon />, to: '/merchant', cta: 'Merchant hub',
+    tag: 'Merchant Hub', title: 'Merchant space', icon: <StoreIcon />, to: '/merchant', cta: 'Open Merchant space',
     body: 'Bulk CSV uploads, webhooks, scoped API credentials and real-time order tracking.',
   },
   {
-    tag: 'Courier Dispatch', title: 'Operational Agility', icon: <TruckIcon />, to: '/courier', cta: 'Courier workspace',
+    tag: 'Courier Dispatch', title: 'Courier space', icon: <TruckIcon />, to: '/courier', cta: 'Open Courier space',
     body: 'Route rosters, stage-by-stage status updates and photo proof of delivery.',
   },
 ] as const
 
-type Workspace = Omit<(typeof WORKSPACES)[number], 'to' | 'cta'> & { to: string; cta: string }
+type Workspace = { title: string; icon: React.ReactNode; body: string; to: string; cta: string }
 
 /** Glass card with a pointer-following glare and a gentle 3D tilt (mouse only, motion-safe). */
 function WorkspaceCard({ workspace }: { workspace: Workspace }) {
@@ -40,7 +41,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
       <span className="card-glare" aria-hidden="true" />
       <div className="workspace-card-top">
         <span className="workspace-icon" aria-hidden="true">{workspace.icon}</span>
-        <span className="workspace-tag">{workspace.tag}</span>
+
       </div>
       <h3>{workspace.title}</h3>
       <p>{workspace.body}</p>
@@ -103,42 +104,20 @@ export function LandingPage() {
 
   const isAuthenticated = auth.snapshot.status === 'authenticated'
   const roles = isAuthenticated ? auth.snapshot.roles : []
-  const hasCustomer = roles.includes('CUSTOMER')
-  const hasMerchant = roles.includes('MERCHANT')
-  const hasCourier = roles.includes('COURIER')
-  const hasDispatcher = roles.includes('DISPATCHER')
-  const hasAdmin = roles.includes('ADMIN')
-
-  // Determine primary workspace target based on role priority
-  const primaryWorkspacePath = hasAdmin
-    ? '/admin'
-    : hasDispatcher
-      ? '/dispatcher'
-      : hasCourier
-        ? '/courier'
-        : hasMerchant
-          ? '/merchant'
-          : '/customer'
-
-  const primaryWorkspaceLabel = hasAdmin
-    ? 'Admin space'
-    : hasDispatcher
-      ? 'Dispatcher space'
-      : hasCourier
-        ? 'Courier space'
-        : hasMerchant
-          ? 'Merchant space'
-          : 'Customer space'
-
+  const authorized = getAuthorizedWorkspaces(roles)
+  const primaryWorkspacePath = authorized[0]?.path ?? '/tracking'
+  const primaryWorkspaceLabel = authorized[0]?.label ?? 'parcel tracking'
   const revealRoot = useRevealOnScroll<HTMLDivElement>()
   const heroPointer = usePointerEffects<HTMLElement>()
 
-  const workspaceLinks = {
-    '/customer': { to: '/customer', cta: isAuthenticated && hasCustomer ? 'Open Customer Space' : 'Customer portal' },
-    '/merchant': { to: isAuthenticated && !hasMerchant ? '/merchant/enroll' : '/merchant', cta: isAuthenticated && hasMerchant ? 'Open Merchant Hub' : isAuthenticated ? 'Enroll as Merchant' : 'Merchant hub' },
-    '/courier': { to: '/courier', cta: isAuthenticated && hasCourier ? 'Open Courier Workspace' : 'Courier workspace' },
-  }
-  const availableWorkspaces = WORKSPACES.map(workspace => ({ ...workspace, ...workspaceLinks[workspace.to] }))
+  const availableWorkspaces = isAuthenticated
+    ? authorized.map(workspace => ({
+        to: workspace.path, title: workspace.label, cta: `Open ${workspace.label}`,
+        icon: WORKSPACES.find(item => item.to === workspace.path)?.icon ?? <TruckIcon />,
+        body: WORKSPACES.find(item => item.to === workspace.path)?.body ??
+          (workspace.path === '/admin' ? 'Manage people, businesses, prices and reports.' : 'Assign parcels and check courier workloads.'),
+      }))
+    : WORKSPACES
 
   function handleTrackSubmit(e: FormEvent) {
     e.preventDefault()
@@ -167,26 +146,27 @@ export function LandingPage() {
           </h1>
           <p className="hero-description hero-anim" style={order(4)}>From a thoughtful little something to your next big idea. We’re building a delivery experience that brings people closer.</p>
 
+          <label htmlFor="home-tracking-number">Tracking number</label>
           <form className="track-form hero-anim" style={order(5)} onSubmit={handleTrackSubmit} role="search" aria-label="Quick parcel tracking">
             <div className="track-field glass">
               <SearchIcon className="track-field-icon" size={20} />
               <input
                 type="text"
-                className="track-input"
+                className="track-input" id="home-tracking-number"
                 placeholder="Enter tracking number (e.g. SWD-20261023-A1B2C3)"
                 value={trackingNumber}
                 onChange={(e) => setTrackingNumber(e.target.value)}
                 aria-label="Parcel tracking number"
               />
               <Button type="submit" variant="primary" className="track-submit">
-                Track
+                Track a parcel
               </Button>
             </div>
           </form>
 
           <div className="hero-actions hero-anim" style={order(6)}>
-            <ButtonLink to={isAuthenticated ? primaryWorkspacePath : "/customer"} variant="primary" size="lg" rightIcon={<ArrowRightIcon />}>{isAuthenticated ? `Go to ${primaryWorkspaceLabel}` : "Explore your customer space"}</ButtonLink>
-            <ButtonLink to="/tracking" variant="secondary" size="lg">Live tracking</ButtonLink>
+            <ButtonLink to={isAuthenticated ? primaryWorkspacePath : "/customer/quote"} variant="primary" size="lg" rightIcon={<ArrowRightIcon />}>{isAuthenticated ? `Go to ${primaryWorkspaceLabel}` : "Send a parcel"}</ButtonLink>
+
           </div>
         </div>
         <DeliveryScene />
@@ -201,6 +181,7 @@ export function LandingPage() {
           <p className="landing-lead">Whether sending a single gift, fulfilling thousands of merchant orders, or navigating city routes.</p>
         </div>
         <div className="workspace-grid">
+          {isAuthenticated && !roles.includes('MERCHANT') && <ButtonLink to="/merchant/enroll" variant="secondary">Register a business</ButtonLink>}
           {availableWorkspaces.map((workspace, index) => (
             <div key={workspace.to} className="workspace-item" data-reveal style={revealDelay(index * 80)}>
               <WorkspaceCard workspace={workspace} />
@@ -217,7 +198,7 @@ export function LandingPage() {
             <h2 id="introduction-title">Your journey. A shared beginning.</h2>
             <p className="cta-text">Sign in to book deliveries, follow them live and download receipts.</p>
           </div>
-          <ButtonLink to="/customer" variant="accent" size="lg" rightIcon={<ArrowRightIcon />}>Customer space</ButtonLink>
+          <ButtonLink to={isAuthenticated ? primaryWorkspacePath : "/login?start=register"} variant="accent" size="lg" rightIcon={<ArrowRightIcon />}>{isAuthenticated ? primaryWorkspaceLabel : "Create account"}</ButtonLink>
         </div>
       </section>
     </div>

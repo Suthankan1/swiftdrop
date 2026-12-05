@@ -11,7 +11,7 @@ export type AuthSnapshot =
 export interface AuthIntegration {
   snapshot: AuthSnapshot
   /** Resolve a currently valid token from memory; never persist or log it. */
-  getAccessToken: () => Promise<string | null>
+  getAccessToken: (forceRefresh?: boolean) => Promise<string | null>
   login: (returnUrl?: string) => Promise<void>
   /** Cancel requests and clear all private cache on logout or subject changes. */
   logout: () => Promise<void>
