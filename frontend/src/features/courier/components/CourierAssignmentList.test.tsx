@@ -74,7 +74,7 @@ describe('CourierAssignmentList component', () => {
     expect(screen.getByRole('searchbox', { name: /search active assignments/i }))
       .toHaveAttribute('placeholder', 'e.g. SWD-20261114-A29DD4A5')
     expect(await screen.findByText('2 Assignments')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: /view parcel details for/i })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: /open delivery/i })).toHaveLength(2)
 
     // Pagination controls disabled when single page
     expect(screen.getByRole('button', { name: /previous/i })).toBeDisabled()
@@ -298,7 +298,7 @@ describe('CourierAssignmentList component', () => {
     expect(await screen.findByText('SWD-20261026-SUCCESS')).toBeInTheDocument()
     expect(screen.getByText('PICKED UP')).toBeInTheDocument()
     // Second parcel falls back gracefully to truncated parcelId
-    expect(screen.getByText('00000000...')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Assigned parcel' })).toBeInTheDocument()
   })
 
   it('clears stale parcel details and resets pagination when authentication subject changes', async () => {

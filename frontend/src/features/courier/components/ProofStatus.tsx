@@ -48,31 +48,30 @@ export function ProofStatus({
             {trackingNumber ? ` (${trackingNumber})` : ''}
           </h3>
         </div>
-        <span className="badge badge-approved">Evidence Secured</span>
+        <span className="badge badge-approved">Photo saved</span>
       </div>
 
       <div className="feedback-banner is-success" role="status" aria-live="polite">
         <span>
-          Proof photo and handover metadata successfully persisted in private storage.
-          Handover evidence is recorded. Final status transition to DELIVERED is managed via lifecycle status command.
+          Your delivery photo is saved. You can check it below.
         </span>
       </div>
 
       <div className="proof-status-grid">
-        <div className="field">
+        <details><summary>Technical details · Proof ID</summary><div className="field">
           <span className="field-label">Proof ID</span>
           <p className="field-value monospace">{proof.proofId}</p>
-        </div>
+        </div></details>
 
         <div className="field">
           <span className="field-label">Recorded At</span>
           <p className="field-value">{formattedDate}</p>
         </div>
 
-        <div className="field">
+        <details><summary>Technical details · Courier Actor</summary><div className="field">
           <span className="field-label">Courier Actor</span>
           <p className="field-value monospace">{proof.uploadedBySub}</p>
-        </div>
+        </div></details>
 
         {detailProof?.recipientName && (
           <div className="field">

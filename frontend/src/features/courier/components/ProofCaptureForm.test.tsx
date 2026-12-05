@@ -87,7 +87,7 @@ describe('ProofCaptureForm component', () => {
       />,
     )
 
-    expect(screen.getByRole('heading', { name: /capture handover evidence/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /add delivery photo/i })).toBeInTheDocument()
     expect(screen.getByText('SWD-20261026-0001')).toBeInTheDocument()
     expect(screen.getByText('45 Kandy Road, Gampaha')).toBeInTheDocument()
     expect(screen.getAllByText('Out for Delivery').length).toBeGreaterThanOrEqual(1)

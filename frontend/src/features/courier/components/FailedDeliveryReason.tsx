@@ -72,7 +72,7 @@ export function FailedDeliveryReason({
           >
             {availableReasons.map((r) => (
               <option key={r.code} value={r.code}>
-                {r.label} ({r.code})
+                {r.label}
               </option>
             ))}
           </select>
@@ -107,14 +107,14 @@ export function FailedDeliveryReason({
             onClick={handleRecord}
             disabled={disabled}
           >
-            Prepare Failure Metadata
+            Continue to confirm failure
           </Button>
         </div>
 
         {isReady && (
           <div className="feedback-banner is-success" role="status" aria-live="polite">
             <span>
-              Failure reason prepared locally: <strong>{selectedReason}</strong>
+              Selected reason: <strong>{availableReasons.find(reason => reason.code === selectedReason)?.label}</strong>
               {trackingNumber ? ` for parcel ${trackingNumber}` : ''}.
               Confirm the failure below to record it.
             </span>

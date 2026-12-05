@@ -160,7 +160,7 @@ describe('CourierStageActions', () => {
 
     await user.selectOptions(screen.getByRole('combobox'), 'FORCE_MAJEURE')
     await user.type(screen.getAllByRole('textbox', { name: /operational notes/i })[1]!, 'Road closed')
-    await user.click(screen.getByRole('button', { name: /prepare failure metadata/i }))
+    await user.click(screen.getByRole('button', { name: /continue to confirm failure/i }))
     expect(result.updateStatus).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: /confirm failed status/i }))
 

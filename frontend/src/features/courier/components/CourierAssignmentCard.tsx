@@ -15,6 +15,7 @@ export function CourierAssignmentCard({
   isSelected,
   onSelect,
 }: CourierAssignmentCardProps) {
+  const historical = parcel?.currentStatus === 'DELIVERED' || parcel?.currentStatus === 'FAILED'
   const formattedDate = (() => {
     try {
       const d = new Date(assignment.assignedAt)
@@ -32,12 +33,12 @@ export function CourierAssignmentCard({
     >
       <div className="assignment-card-header">
         <div>
-          <span className="eyebrow">Assigned Parcel</span>
+          {parcel && <span className="eyebrow">Tracking number</span>}
           <h3
             id={`assignment-title-${assignment.assignmentId}`}
             className="assignment-card-title monospace"
           >
-            {parcel?.trackingNumber ?? `${assignment.parcelId.slice(0, 8)}...`}
+            {parcel?.trackingNumber ?? 'Assigned parcel'}
           </h3>
         </div>
         <span className="badge badge-approved">
@@ -69,9 +70,9 @@ export function CourierAssignmentCard({
           variant={isSelected ? 'primary' : 'secondary'}
           size="sm"
           onClick={() => onSelect(assignment.parcelId)}
-          aria-label={`${parcel?.currentStatus === 'DELIVERED' || parcel?.currentStatus === 'FAILED' ? 'View historical details for' : 'View parcel details for'} ${assignment.parcelId.slice(0, 8)}`}
+          aria-label={`${historical ? 'View history for' : 'Open delivery'} ${parcel?.trackingNumber || assignment.parcelId.slice(0, 8)}`}
         >
-          {isSelected ? 'Viewing Details' : parcel?.currentStatus === 'DELIVERED' || parcel?.currentStatus === 'FAILED' ? 'View History Details' : 'View Details & Handover'}
+          {isSelected ? 'Viewing Details' : historical ? 'View History Details' : 'Open delivery'}
         </Button>
       </div>
     </article>

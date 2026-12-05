@@ -42,11 +42,11 @@ describe('FailedDeliveryReason component', () => {
     const notesInput = screen.getByRole('textbox', { name: /operational notes/i })
     await user.type(notesInput, 'Recipient declined delivery citing wrong item order.')
 
-    const submitBtn = screen.getByRole('button', { name: /prepare failure metadata/i })
+    const submitBtn = screen.getByRole('button', { name: /continue to confirm failure/i })
     await user.click(submitBtn)
 
     expect(onSubmitReady).toHaveBeenCalledWith('REFUSED_BY_RECIPIENT', 'Recipient declined delivery citing wrong item order.')
-    expect(screen.getByRole('status')).toHaveTextContent(/failure reason prepared locally: REFUSED_BY_RECIPIENT/i)
+    expect(screen.getByRole('status')).toHaveTextContent(/selected reason:.*refused/i)
     expect(screen.getByRole('status')).toHaveTextContent(/confirm the failure below to record it/i)
   })
 
@@ -55,6 +55,6 @@ describe('FailedDeliveryReason component', () => {
 
     expect(screen.getByRole('combobox')).toBeDisabled()
     expect(screen.getByRole('textbox')).toBeDisabled()
-    expect(screen.getByRole('button', { name: /prepare failure metadata/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /continue to confirm failure/i })).toBeDisabled()
   })
 })

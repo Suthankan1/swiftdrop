@@ -290,7 +290,7 @@ export function ProofCaptureForm({
       <div className="section-heading">
         <div>
           <p className="eyebrow">Proof of Delivery</p>
-          <h2 id="proof-capture-heading">Capture Handover Evidence</h2>
+          <h2 id="proof-capture-heading">1. Add delivery photo</h2>
         </div>
         <span
           className={`badge ${
