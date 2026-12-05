@@ -1,3 +1,4 @@
+import { focusTaskHeading } from '../../../components/ui/focusTaskHeading'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../../../auth/context'
@@ -9,18 +10,28 @@ function isCourierAssignable(courier: CourierWorkload): boolean {
   return courier.eligible === true && courier.maxCapacity > 0 && courier.activeAssignmentsCount < courier.maxCapacity
 }
 
-function CourierParcelsExpanded({ courierSub, api }: { courierSub: string; api: ReturnType<typeof createDispatcherApi> }) {
+function CourierParcelsExpanded({ courierSub, expected, api, refreshSummary }: { refreshSummary: () => void; courierSub: string; expected: number; api: ReturnType<typeof createDispatcherApi> }) {
+  const auth = useAuth()
   const query = useQuery({
-    queryKey: ['private', 'courier-active-assignments', courierSub],
+    queryKey: ['private', 'courier-active-assignments', auth.snapshot.subject, courierSub, expected],
     queryFn: async ({ signal }) => {
-      const assignments = await api.getCourierAssignments(courierSub, signal)
-      return await Promise.all(
-        assignments.map(async (a) => {
-          const parcel = await api.getParcel(a.parcelId, signal)
-          return { ...a, parcel }
-        })
-      )
+      try {
+        const assignments = await api.getCourierAssignments(courierSub, signal)
+        const items = await Promise.all(assignments.items.map(async assignment => {
+          try {
+            return { ...assignment, parcel: await api.getParcel(assignment.parcelId, signal) }
+          } catch (error) {
+            if (signal.aborted || (error instanceof DispatcherError && error.kind === 'auth-required')) throw error
+            return { ...assignment, parcel: null }
+          }
+        }))
+        return { items, partial: assignments.partial }
+      } catch (error) {
+        if (!signal.aborted && error instanceof DispatcherError && error.kind === 'auth-required') await auth.handleSessionExpiry()
+        throw error
+      }
     },
+    retry: false,
     staleTime: 10_000,
   })
 
@@ -28,24 +39,22 @@ function CourierParcelsExpanded({ courierSub, api }: { courierSub: string; api: 
     return <div style={{ padding: '8px 12px', fontSize: '0.85rem' }} className="muted">Loading assigned parcels…</div>
   }
 
-  if (query.isError || !query.data?.length) {
-    return (
-      <div style={{ padding: '8px 12px', fontSize: '0.85rem' }} className="muted">
-        No active parcels currently in delivery for this courier.
-      </div>
-    )
-  }
+  const retry = <Button variant="secondary" disabled={query.isFetching} onClick={() => { refreshSummary(); void query.refetch() }}>Refresh workload</Button>
+  if (query.isError || !query.data) return <div role="alert">Couldn’t load this courier’s parcels. {retry}</div>
+  const { items, partial } = query.data
+  if (!items.length && !partial && expected === 0) return <p>No active parcels for this courier.</p>
 
   return (
     <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--sd-border, #e0e5d8)' }}>
       <p style={{ margin: '0 0 8px 0', fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-muted)' }}>
-        Active Assigned Parcels ({query.data.length}):
+        Assigned parcels ({items.length})
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-        {query.data.map(item => {
+        {(partial || items.length !== expected) && <p role="status">{partial ? 'Showing a partial list.' : 'The workload and parcel list have changed.'} {retry}</p>}
+        {items.map(item => {
           const p = item.parcel as Record<string, unknown> | null
-          const trackingNumber = (typeof p?.trackingNumber === 'string' && p.trackingNumber) || `Parcel ${item.parcelId.slice(0, 8)}…`
-          const status = (typeof p?.currentStatus === 'string' && p.currentStatus) || (item.active ? 'ASSIGNED' : 'COMPLETED')
+          const trackingNumber = (typeof p?.trackingNumber === 'string' && p.trackingNumber) || 'Parcel details unavailable'
+          const status = (typeof p?.currentStatus === 'string' && p.currentStatus) || 'Assigned'
           const pickup = typeof p?.pickupZone === 'string' ? p.pickupZone : (typeof p?.pickupAddress === 'string' ? p.pickupAddress : null)
           const dropoff = typeof p?.dropoffZone === 'string' ? p.dropoffZone : (typeof p?.dropoffAddress === 'string' ? p.dropoffAddress : null)
           const route = pickup && dropoff ? `${pickup} → ${dropoff}` : (pickup || dropoff || null)
@@ -105,12 +114,12 @@ export function DispatcherOperations() {
   const [courierSearch, setCourierSearch] = useState('')
   const [expandedCouriers, setExpandedCouriers] = useState<Set<string>>(new Set())
   const command = useRef<AbortController | null>(null)
+  const selectionTrigger = useRef<HTMLButtonElement>(null)
   const assignmentPanel = useRef<HTMLElement>(null)
   // Bring the confirm panel into view and move focus to it when a parcel is selected (audit 92).
   useEffect(() => {
     if (!selected || !assignmentPanel.current) return
-    assignmentPanel.current.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
-    assignmentPanel.current.querySelector<HTMLElement>('h2')?.focus()
+    focusTaskHeading(assignmentPanel.current.querySelector('h2'))
   }, [selected])
   const api = createDispatcherApi({ getAccessToken: auth.getAccessToken })
   const queryKey = ['private', 'dispatcher-dashboard', subject] as const
@@ -210,7 +219,7 @@ export function DispatcherOperations() {
 
   return <section className="dispatcher-operations" aria-label="Dispatch operations" aria-busy={query.isFetching || pending}>
     <div className="dispatcher-toolbar">
-      <h2 className="section-heading">Unassigned parcels</h2>
+      <h2 className="section-heading">Parcels needing a courier</h2>
       <Button variant="secondary" size="sm" disabled={pending || query.isFetching} onClick={() => { void refresh() }}>Refresh operations</Button>
     </div>
     {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
@@ -223,15 +232,17 @@ export function DispatcherOperations() {
             Page {data.pageInfo.currentPage + 1} · {data.pageInfo.pageSize} per page · {data.pageInfo.totalElements} {data.pageInfo.totalElements === 1 ? 'parcel' : 'parcels'}{zoneFilter !== 'ALL' && ` in ${zoneFilter}`}
           </p>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <label htmlFor="queue-search">Search this page</label>
             <input
-              type="search"
-              placeholder="Search tracking #..."
+              id="queue-search" type="search"
+              placeholder="Tracking number or area"
               aria-label="Search unassigned parcels"
               value={queueSearch}
               onChange={e => setQueueSearch(e.target.value)}
               className="queue-search-input"
             />
-            <select
+            <label htmlFor="queue-sort">Sort this page</label>
+            <select id="queue-sort"
               aria-label="Sort unassigned parcels"
               value={queueSort}
               onChange={e => setQueueSort(e.target.value as 'default' | 'weight-desc' | 'weight-asc' | 'newest')}
@@ -272,7 +283,7 @@ export function DispatcherOperations() {
           </div>
           <h3 style={{ margin: '0 0 4px 0', fontSize: '1rem', fontWeight: 600 }}>Queue is clear</h3>
           <p style={{ margin: '0 0 4px 0' }}>No unassigned parcels on this page.</p>
-          <span className="muted" style={{ fontSize: '0.82rem' }}>All booked deliveries have been dispatched to active couriers. New bookings will appear here automatically.</span>
+          <span className="muted" style={{ fontSize: '0.82rem' }}>Use Refresh operations to check for newly booked parcels.</span>
         </div>
       ) : !displayedParcels.length ? (
         <div className="queue-empty-card card" role="status">
@@ -300,11 +311,11 @@ export function DispatcherOperations() {
       ) : (
         <div className="dispatcher-table-scroll"><table className="dispatcher-table">
           <caption>Unassigned parcel queue</caption>
-          <thead><tr>{['Tracking number', 'Pickup zone', 'Dropoff zone', 'Weight', 'Size', 'Created', 'Version', 'Action'].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
+          <thead><tr>{['Tracking number', 'Pickup zone', 'Dropoff zone', 'Weight', 'Size', 'Created', 'Action'].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
           <tbody>{filteredParcels.map(parcel => <tr key={parcel.parcelId}>
-            <th scope="row">{parcel.trackingNumber}</th><td data-label="Pickup zone">{parcel.pickupZone}</td><td data-label="Dropoff zone">{parcel.dropoffZone}</td>
-            <td data-label="Weight">{parcel.weightKg} kg</td><td data-label="Size">{parcel.sizeCategory}</td><td data-label="Created"><time dateTime={parcel.createdAt}>{new Date(parcel.createdAt).toLocaleString()}</time></td><td data-label="Version">{parcel.version}</td>
-            <td data-label="Action"><Button variant="secondary" size="sm" disabled={pending || query.isFetching} onClick={() => { setSelected(parcel); setCourierSub(''); setFeedback(null) }} aria-label={`Select ${parcel.trackingNumber}`}>Select</Button></td>
+            <th scope="row">{parcel.trackingNumber}<details><summary>Technical details</summary><small>Parcel {parcel.parcelId} · Version {parcel.version}</small></details></th><td data-label="Pickup zone">{parcel.pickupZone}</td><td data-label="Dropoff zone">{parcel.dropoffZone}</td>
+            <td data-label="Weight">{parcel.weightKg} kg</td><td data-label="Size">{parcel.sizeCategory}</td><td data-label="Created"><time dateTime={parcel.createdAt}>{new Date(parcel.createdAt).toLocaleString()}</time></td>
+            <td data-label="Action"><Button variant="secondary" size="sm" disabled={pending || query.isFetching} onClick={event => { selectionTrigger.current = event.currentTarget; setSelected(parcel); setCourierSub(''); setFeedback(null) }} aria-label={`Choose courier for ${parcel.trackingNumber}`}>Choose courier</Button></td>
           </tr>)}</tbody>
         </table></div>
       )}
@@ -312,6 +323,35 @@ export function DispatcherOperations() {
         <Button variant="secondary" size="sm" disabled={page === 0 || pending || query.isFetching} onClick={() => { clear(); setPage(p => p - 1) }}>Previous page</Button>
         <Button variant="secondary" size="sm" disabled={!data.pageInfo.hasNext || pending || query.isFetching} onClick={() => { clear(); setPage(p => p + 1) }}>Next page</Button>
       </nav>
+      {selected && <section ref={assignmentPanel} className="card dispatcher-assignment" aria-labelledby="assignment-heading">
+        <h2 id="assignment-heading" className="section-heading" tabIndex={-1}>Confirm courier assignment</h2>
+        <p>{selected.trackingNumber}</p>
+        <p>{selected.pickupZone} → {selected.dropoffZone} · {selected.weightKg} kg · {selected.sizeCategory}</p>
+        <label htmlFor="assignment-courier">Eligible courier</label>
+        <select id="assignment-courier" value={courierSub} disabled={pending || query.isFetching} onChange={e => setCourierSub(e.target.value)}>
+          <option value="">Choose a courier</option>
+          {allCouriers.map(c => {
+            const assignable = isCourierAssignable(c)
+            const capacityNote = !c.eligible ? 'Not eligible' : c.maxCapacity <= 0
+              ? 'Unavailable'
+              : c.activeAssignmentsCount > c.maxCapacity
+                ? `${c.activeAssignmentsCount}/${c.maxCapacity} — Over Capacity`
+                : c.activeAssignmentsCount === c.maxCapacity
+                  ? `${c.activeAssignmentsCount}/${c.maxCapacity} — Capacity Reached`
+                  : `${c.activeAssignmentsCount}/${c.maxCapacity} active`
+            return (
+              <option key={c.courierSub} value={c.courierSub} disabled={!assignable}>
+                {c.fullName} ({capacityNote})
+              </option>
+            )
+          })}
+        </select>
+        {chosenCourier && <p>Assign {selected.trackingNumber} to {chosenCourier.fullName}?</p>}
+        <div className="dispatcher-toolbar">
+          <Button variant="primary" disabled={!chosenCourier || pending || query.isFetching} onClick={() => { void submit() }}>{pending ? 'Assigning…' : 'Confirm assignment'}</Button>
+          <Button variant="secondary" disabled={pending} onClick={() => { clear(); selectionTrigger.current?.focus() }}>Cancel assignment</Button>
+        </div>
+      </section>}
       <section className="card" aria-labelledby="courier-workloads-heading">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <div>
@@ -355,9 +395,8 @@ export function DispatcherOperations() {
             return (
               <li key={c.courierSub} style={{ padding: '10px 14px', background: 'var(--sd-surface-card, #fff)', border: '1px solid var(--sd-border, #e0e5d8)', borderRadius: '8px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                  <span>{c.fullName} · {c.activeAssignmentsCount} active {c.activeAssignmentsCount === 1 ? 'assignment' : 'assignments'} · Capacity {c.maxCapacity} · {availabilitySummary}</span>
+                  <span>{c.fullName} · {c.activeAssignmentsCount} of {c.maxCapacity} places used · {Math.max(0, c.maxCapacity - c.activeAssignmentsCount)} available · {availabilitySummary}</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    {c.activeAssignmentsCount > 0 && (
                       <Button
                         variant="tonal"
                         size="sm"
@@ -367,7 +406,6 @@ export function DispatcherOperations() {
                       >
                         {isExpanded ? 'Hide parcels' : `View ${c.activeAssignmentsCount} parcels`}
                       </Button>
-                    )}
                     <Badge variant={c.eligible ? (isFull ? 'danger' : 'success') : 'neutral'} size="sm">
                       {statusLabel}
                     </Badge>
@@ -386,42 +424,14 @@ export function DispatcherOperations() {
                   </div>
                 )}
                 {isExpanded && (
-                  <CourierParcelsExpanded courierSub={c.courierSub} api={api} />
+                  <CourierParcelsExpanded refreshSummary={() => void query.refetch()} expected={c.activeAssignmentsCount} courierSub={c.courierSub} api={api} />
                 )}
               </li>
             )
           })}
         </ul>
       </section>
-      {selected && <section ref={assignmentPanel} className="card dispatcher-assignment" aria-labelledby="assignment-heading">
-        <h2 id="assignment-heading" className="section-heading" tabIndex={-1}>Confirm courier assignment</h2>
-        <p>{selected.trackingNumber} · Parcel {selected.parcelId} · Version {selected.version}</p>
-        <p>{selected.pickupZone} → {selected.dropoffZone} · {selected.weightKg} kg · {selected.sizeCategory}</p>
-        <label htmlFor="assignment-courier">Eligible courier</label>
-        <select id="assignment-courier" value={courierSub} disabled={pending || query.isFetching} onChange={e => setCourierSub(e.target.value)}>
-          <option value="">Choose a courier</option>
-          {eligiblePool.map(c => {
-            const assignable = isCourierAssignable(c)
-            const capacityNote = c.maxCapacity <= 0
-              ? 'Unavailable'
-              : c.activeAssignmentsCount > c.maxCapacity
-                ? `${c.activeAssignmentsCount}/${c.maxCapacity} — Over Capacity`
-                : c.activeAssignmentsCount === c.maxCapacity
-                  ? `${c.activeAssignmentsCount}/${c.maxCapacity} — Capacity Reached`
-                  : `${c.activeAssignmentsCount}/${c.maxCapacity} active`
-            return (
-              <option key={c.courierSub} value={c.courierSub} disabled={!assignable}>
-                {c.fullName} ({capacityNote})
-              </option>
-            )
-          })}
-        </select>
-        {chosenCourier && <p>Assign {selected.trackingNumber} to {chosenCourier.fullName}?</p>}
-        <div className="dispatcher-toolbar">
-          <Button variant="primary" disabled={!chosenCourier || pending || query.isFetching} onClick={() => { void submit() }}>{pending ? 'Assigning…' : 'Confirm assignment'}</Button>
-          <Button variant="secondary" disabled={pending} onClick={clear}>Cancel assignment</Button>
-        </div>
-      </section>}
+
     </>}
   </section>
 }
