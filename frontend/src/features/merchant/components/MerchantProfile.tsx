@@ -97,7 +97,7 @@ export function MerchantProfile({ state }: MerchantProfileProps) {
         <div>
           <h3>{content.title}</h3>
           <p>{content.detail}</p>
-          {needsSupport && <a href="mailto:support@swiftdrop.test">support@swiftdrop.test</a>}
+          {needsSupport && <p>Ask your SwiftDrop administrator to check your account.</p>}
         </div>
       </div>
 

@@ -59,6 +59,7 @@ export function MerchantPage() {
 
           {approved && (
             <div className="merchant-overview-shortcuts" role="group" aria-label="Order shortcuts">
+              <Link to="/merchant/orders?upload=1" className="merchant-overview-shortcut"><strong>Upload orders from a file</strong></Link>
               <Link to="/merchant/orders/new" className="merchant-overview-shortcut merchant-overview-shortcut-primary">
                 <span><strong>New order</strong><span>Book a parcel for delivery</span></span>
                 <ArrowRightIcon />

@@ -103,7 +103,7 @@ export function WebhookSubscriptionForm({
         </div>
 
         <fieldset className="form-group event-fieldset">
-          <legend className="form-label">Subscribed Domain Event Types</legend>
+          <legend className="form-label">Delivery events to send</legend>
           <div className="event-options">
             {SUPPORTED_WEBHOOK_EVENTS.map((eventType) => (
               <label key={eventType} className="form-checkbox-label">

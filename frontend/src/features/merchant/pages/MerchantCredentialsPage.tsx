@@ -145,6 +145,7 @@ export function MerchantCredentialsPage() {
     <div className="page-container merchant-page">
       <header className="page-heading">
         <h1>API Credentials</h1>
+        <p>Use this when connecting your store software. You can book orders manually or upload a file without setting this up.</p>
         <p className="muted">Create and manage API keys for your store software.</p>
       </header>
 

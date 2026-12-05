@@ -286,11 +286,10 @@ describe('Merchant Pending-Enrollment Screen & Workflow', () => {
 
     // Next steps
     const nextSteps = screen.getByRole('heading', { name: /next steps/i }).closest('.pending-next-steps')!
-    expect(within(nextSteps as HTMLElement).getByText(/administrative review/i)).toBeInTheDocument()
-    expect(within(nextSteps as HTMLElement).getByText(/approval & claim sync/i)).toBeInTheDocument()
+    expect(within(nextSteps as HTMLElement).getByText(/your application has been received/i)).toBeInTheDocument()
 
     // Refresh action
-    const refreshBtn = screen.getByRole('button', { name: /refresh approval status/i })
+    const refreshBtn = screen.getByRole('button', { name: /check status/i })
     expect(refreshBtn).toBeInTheDocument()
   })
 
@@ -326,8 +325,8 @@ describe('Merchant Pending-Enrollment Screen & Workflow', () => {
 
     expect(await screen.findByRole('heading', { name: 'Ceylon Tea Co' })).toBeInTheDocument()
     expect(screen.getByRole('status', { name: /approval status: approved/i })).toBeInTheDocument()
-    expect(screen.getByText(/congratulations! your merchant account is approved/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /sync session & enter portal/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Verified merchant account' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /refresh access/i })).toBeInTheDocument()
   })
 
   it('renders SUSPENDED and REJECTED states with support contact', async () => {
@@ -364,8 +363,7 @@ describe('Merchant Pending-Enrollment Screen & Workflow', () => {
     expect(screen.getByRole('alert', { name: /approval status: suspended/i })).toBeInTheDocument()
     expect(screen.getByText(/operational activities suspended/i)).toBeInTheDocument()
     expect(screen.getByText(/need assistance\?/i)).toBeInTheDocument()
-    const supportLinks = screen.getAllByRole('link', { name: 'support@swiftdrop.test' })
-    expect(supportLinks.length).toBeGreaterThanOrEqual(1)
-    expect(supportLinks[0]).toHaveAttribute('href', 'mailto:support@swiftdrop.test')
+    expect(screen.getAllByText(/ask your SwiftDrop administrator/i).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('link', { name: 'support@swiftdrop.test' })).not.toBeInTheDocument()
   })
 })

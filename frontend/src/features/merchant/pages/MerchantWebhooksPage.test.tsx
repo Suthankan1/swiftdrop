@@ -294,7 +294,7 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
     expect(screen.getByText('SUCCESS')).toBeInTheDocument()
     expect(screen.getByText('145 ms')).toBeInTheDocument()
     expect(screen.getByText('200')).toBeInTheDocument()
-    expect(screen.getByText(/third-party response bodies are intentionally omitted/i)).toBeInTheDocument()
+    expect(screen.getByText(/response contents are private/i)).toBeInTheDocument()
 
     // Close dialog
     await user.click(screen.getByRole('button', { name: 'Close' }))
