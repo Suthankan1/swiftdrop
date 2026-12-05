@@ -80,6 +80,14 @@ class HttpKeycloakIdentityAdapterTest {
     }
 
     @Test
+    void incompleteIdentityMetadataCannotBeTreatedAsEnabled() {
+        mockWebServer.enqueue(new MockResponse().setResponseCode(200)
+                .setBody("{\"id\":\"" + targetSub + "\"}"));
+        assertThatThrownBy(() -> adapter.getUserIdentity(targetSub))
+                .isInstanceOf(KeycloakAdminUnavailableException.class);
+    }
+
+    @Test
     @DisplayName("identityExists returns false when Keycloak user query returns 404")
     void identityExists_returnsFalse_whenNotFound() {
         mockWebServer.setDispatcher(new Dispatcher() {

@@ -19,6 +19,8 @@ public interface StaffProfileRepository extends Repository<StaffProfile, UUID>, 
 
     Optional<StaffProfile> findByStaffId(String staffId);
 
+    List<StaffProfile> findByKeycloakSubIn(List<String> subjects);
+
     boolean existsByKeycloakSub(String keycloakSub);
 
     boolean existsByStaffId(String staffId);

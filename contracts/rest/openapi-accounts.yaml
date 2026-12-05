@@ -20,6 +20,47 @@ security:
   - {}
 
 paths:
+  /api/v1/admin/users/{accountProfileId}/staff:
+    post:
+      operationId: assignFirstStaffRole
+      summary: Assign an enabled registered customer their first staff role
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: accountProfileId
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: {type: string, enum: [COURIER, DISPATCHER, ADMIN]}
+                assignedZone: {type: string, nullable: true, pattern: '^[A-Z][A-Z0-9_]{0,31}$', description: Optional courier zone code}
+      responses:
+        '200':
+          description: Confirmed assignment or identical completed request
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accountProfileId, profileId, role]
+                properties:
+                  accountProfileId: {type: string, format: uuid}
+                  profileId: {type: string, format: uuid, description: Staff profile ID}
+                  role: {type: string, enum: [COURIER, DISPATCHER, ADMIN]}
+        '400': {description: Invalid role or zone}
+        '401': {description: Authentication required}
+        '403': {description: Administrator required}
+        '404': {description: Unknown account or identity}
+        '409': {description: Ineligible account or conflicting assignment}
+        '503': {description: Identity state unverified or assignment pending audit recovery}
   /api/v1/users/me:
     get:
       summary: Get current authenticated user profile

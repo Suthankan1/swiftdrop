@@ -41,6 +41,8 @@ import static org.mockito.Mockito.when;
 class ReconciliationRecoveryServiceTest {
 
     @Mock
+    private FirstStaffAssignment firstAssignment;
+    @Mock
     private ReconciliationAuditService auditService;
     @Mock
     private StaffRoleReconciliationService staffReconciliationService;
@@ -72,8 +74,8 @@ class ReconciliationRecoveryServiceTest {
                 merchantReconciliationService,
                 staffRepository,
                 merchantRepository,
-                keycloakAdapter
-        );
+                keycloakAdapter,
+                firstAssignment);
     }
 
     @Test

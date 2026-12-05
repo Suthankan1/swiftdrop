@@ -43,13 +43,16 @@ public class ReconciliationRecoveryService {
     private final StaffProfileRepository staffRepository;
     private final MerchantRepository merchantRepository;
     private final KeycloakIdentityAdapter keycloakAdapter;
+    private final FirstStaffAssignment firstAssignment;
 
     public ReconciliationRecoveryService(ReconciliationAuditService auditService,
                                          StaffRoleReconciliationService staffReconciliationService,
                                          MerchantRoleReconciliationService merchantReconciliationService,
                                          StaffProfileRepository staffRepository,
                                          MerchantRepository merchantRepository,
-                                         KeycloakIdentityAdapter keycloakAdapter) {
+                                         KeycloakIdentityAdapter keycloakAdapter,
+                                         FirstStaffAssignment firstAssignment) {
+        this.firstAssignment = firstAssignment;
         this.auditService = Objects.requireNonNull(auditService, "auditService is required");
         this.staffReconciliationService = Objects.requireNonNull(staffReconciliationService, "staffReconciliationService is required");
         this.merchantReconciliationService = Objects.requireNonNull(merchantReconciliationService, "merchantReconciliationService is required");
@@ -76,6 +79,8 @@ public class ReconciliationRecoveryService {
 
         IdentityReconciliationAudit audit = auditService.findById(auditId)
                 .orElseThrow(() -> new IllegalArgumentException("Reconciliation audit record not found: " + auditId));
+
+        if (FirstStaffAssignment.isAssignment(audit)) return firstAssignment.recover(audit, adminIdentity);
 
         String targetSub = audit.getTargetSub();
         String targetRole = audit.getTargetRole();
