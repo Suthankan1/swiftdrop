@@ -3,7 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../../../auth/context'
 import { Button } from '../../../components/ui/Button'
 import { Badge } from '../../../components/ui/Badge'
-import { createDispatcherApi, DispatcherError, type UnassignedParcel } from '../api/dispatcher'
+import { createDispatcherApi, DispatcherError, type CourierWorkload, type UnassignedParcel } from '../api/dispatcher'
+
+function isCourierAssignable(courier: CourierWorkload): boolean {
+  return courier.eligible === true && courier.maxCapacity > 0 && courier.activeAssignmentsCount < courier.maxCapacity
+}
 
 function CourierParcelsExpanded({ courierSub, api }: { courierSub: string; api: ReturnType<typeof createDispatcherApi> }) {
   const query = useQuery({
@@ -130,8 +134,16 @@ export function DispatcherOperations() {
     await client.invalidateQueries({ queryKey })
   }
   const submit = async () => {
-    const courier = query.data?.availableCouriers.find(c => c.courierSub === courierSub && c.eligible)
-    if (!selected || !courier || command.current || query.isFetching || query.isError) return
+    const target = query.data?.availableCouriers.find(c => c.courierSub === courierSub)
+    if (!selected || !target || command.current || query.isFetching || query.isError) return
+    if (!isCourierAssignable(target)) {
+      if (target.eligible) {
+        setFeedback({ text: 'Courier capacity reached. Please select another available courier.', error: true })
+      }
+      setCourierSub('')
+      return
+    }
+    const courier = target
     const controller = new AbortController()
     command.current = controller
     setPending(true)
@@ -154,7 +166,9 @@ export function DispatcherOperations() {
     }
   }
   const data = query.data
-  const available = data?.availableCouriers.filter(c => c.eligible) ?? []
+  const allCouriers = data?.availableCouriers ?? []
+  const available = allCouriers.filter(isCourierAssignable)
+  const eligiblePool = allCouriers.filter(c => c.eligible)
   const chosenCourier = available.find(c => c.courierSub === courierSub)
 
   // Zone choices accumulate from every page seen, so a zone stays selectable after filtering to it.
@@ -313,16 +327,35 @@ export function DispatcherOperations() {
             style={{ fontSize: '0.8rem', padding: '3px 8px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)', maxWidth: '180px' }}
           />
         </div>
-        {!available.length && <p role="status">No eligible couriers available.</p>}
+        {!eligiblePool.length && <p role="status">No eligible couriers available.</p>}
+        {eligiblePool.length > 0 && !available.length && (
+          <p role="status">All eligible couriers have reached capacity.</p>
+        )}
         <ul style={{ listStyle: 'none', padding: 0, margin: '12px 0 0 0', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           {filteredCouriers.map(c => {
             const pct = Math.min(100, Math.round((c.activeAssignmentsCount / (c.maxCapacity || 1)) * 100))
-            const isFull = c.activeAssignmentsCount >= c.maxCapacity
+            const isOverCapacity = c.maxCapacity > 0 && c.activeAssignmentsCount > c.maxCapacity
+            const isAtCapacity = c.maxCapacity <= 0 || c.activeAssignmentsCount === c.maxCapacity
+            const isFull = isOverCapacity || isAtCapacity
+            const statusLabel = !c.eligible
+              ? 'Not Eligible'
+              : isOverCapacity
+                ? 'Over Capacity'
+                : isAtCapacity
+                  ? 'Capacity Reached'
+                  : 'Available'
+            const availabilitySummary = !c.eligible
+              ? 'Not eligible'
+              : isOverCapacity
+                ? 'Over capacity'
+                : isAtCapacity
+                  ? 'At capacity'
+                  : 'Eligible'
             const isExpanded = expandedCouriers.has(c.courierSub)
             return (
               <li key={c.courierSub} style={{ padding: '10px 14px', background: 'var(--sd-surface-card, #fff)', border: '1px solid var(--sd-border, #e0e5d8)', borderRadius: '8px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                  <span>{c.fullName} · {c.activeAssignmentsCount} active {c.activeAssignmentsCount === 1 ? 'assignment' : 'assignments'} · Capacity {c.maxCapacity} · {c.eligible ? 'Eligible' : 'Not eligible'}</span>
+                  <span>{c.fullName} · {c.activeAssignmentsCount} active {c.activeAssignmentsCount === 1 ? 'assignment' : 'assignments'} · Capacity {c.maxCapacity} · {availabilitySummary}</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     {c.activeAssignmentsCount > 0 && (
                       <Button
@@ -336,7 +369,7 @@ export function DispatcherOperations() {
                       </Button>
                     )}
                     <Badge variant={c.eligible ? (isFull ? 'danger' : 'success') : 'neutral'} size="sm">
-                      {c.eligible ? (isFull ? 'Capacity Reached' : 'Available') : 'Not Eligible'}
+                      {statusLabel}
                     </Badge>
                   </div>
                 </div>
@@ -367,7 +400,21 @@ export function DispatcherOperations() {
         <label htmlFor="assignment-courier">Eligible courier</label>
         <select id="assignment-courier" value={courierSub} disabled={pending || query.isFetching} onChange={e => setCourierSub(e.target.value)}>
           <option value="">Choose a courier</option>
-          {available.map(c => <option key={c.courierSub} value={c.courierSub}>{c.fullName} ({c.activeAssignmentsCount} active)</option>)}
+          {eligiblePool.map(c => {
+            const assignable = isCourierAssignable(c)
+            const capacityNote = c.maxCapacity <= 0
+              ? 'Unavailable'
+              : c.activeAssignmentsCount > c.maxCapacity
+                ? `${c.activeAssignmentsCount}/${c.maxCapacity} — Over Capacity`
+                : c.activeAssignmentsCount === c.maxCapacity
+                  ? `${c.activeAssignmentsCount}/${c.maxCapacity} — Capacity Reached`
+                  : `${c.activeAssignmentsCount}/${c.maxCapacity} active`
+            return (
+              <option key={c.courierSub} value={c.courierSub} disabled={!assignable}>
+                {c.fullName} ({capacityNote})
+              </option>
+            )
+          })}
         </select>
         {chosenCourier && <p>Assign {selected.trackingNumber} to {chosenCourier.fullName}?</p>}
         <div className="dispatcher-toolbar">

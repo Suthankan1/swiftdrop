@@ -43,11 +43,12 @@ export interface AssignmentResponse {
   assignmentId: string; parcelId: string; courierSub: string; active: boolean
   assignedAt: string; assignedBy: string; newParcelVersion: number
 }
-export type DispatcherFailure = 'auth-required' | 'forbidden' | 'conflict' | 'rejected' | 'unavailable' | 'timeout' | 'invalid-response' | 'invalid-pagination'
+export type DispatcherFailure = 'auth-required' | 'forbidden' | 'conflict' | 'capacity-reached' | 'rejected' | 'unavailable' | 'timeout' | 'invalid-response' | 'invalid-pagination'
 const messages: Record<DispatcherFailure, string> = {
   'auth-required': 'Your session expired. Sign in again.',
   forbidden: 'Access denied or resource unavailable.',
   conflict: 'This parcel changed or was already assigned. Review the refreshed queue before trying again.',
+  'capacity-reached': 'Courier capacity reached. Please select another available courier.',
   rejected: 'Assignment rejected. The parcel state or courier eligibility may have changed. Review the refreshed queue.',
   unavailable: 'Operations provider unavailable. Retry to load current data.',
   timeout: 'The request timed out. For an assignment, the outcome is unknown. Refresh and review before trying again.',
@@ -105,7 +106,17 @@ export function createDispatcherApi({ getAccessToken, gatewayUrl = getApiGateway
       controller.signal.throwIfAborted()
       if (response.status === 401) throw new DispatcherError('auth-required')
       if ([403, 404].includes(response.status)) throw new DispatcherError('forbidden')
-      if (response.status === 409) throw new DispatcherError('conflict')
+      if (response.status === 409) {
+        let errorCode: unknown
+        try {
+          const problem = await response.json()
+          errorCode = isRecord(problem) ? problem.code : undefined
+        } catch {
+          errorCode = undefined
+        }
+        if (errorCode === 'COURIER_CAPACITY_REACHED') throw new DispatcherError('capacity-reached')
+        throw new DispatcherError('conflict')
+      }
       if ([400, 422].includes(response.status)) throw new DispatcherError('rejected')
       if ([408, 504].includes(response.status)) throw new DispatcherError('timeout')
       if (!response.ok) throw new DispatcherError('unavailable')

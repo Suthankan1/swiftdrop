@@ -170,4 +170,82 @@ describe('Dispatcher operations', () => {
     expect(screen.queryByLabelText('Eligible courier')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Select SWD-TEST-1' })).not.toBeInTheDocument()
   })
+  it('allows selecting 0/5 and 4/5 couriers while disabling 5/5 and 6/5 couriers with accurate badges', async () => {
+    vi.mocked(fetch).mockResolvedValue(dashboard({
+      ...dashboardFixture,
+      availableCouriers: [
+        { courierSub: 'courier-zero', fullName: 'Zero Courier', activeAssignmentsCount: 0, maxCapacity: 5, eligible: true },
+        { courierSub: 'courier-four', fullName: 'Four Courier', activeAssignmentsCount: 4, maxCapacity: 5, eligible: true },
+        { courierSub: 'courier-five', fullName: 'Sinthuha Nadesan', activeAssignmentsCount: 5, maxCapacity: 5, eligible: true },
+        { courierSub: 'courier-six', fullName: 'Over Courier', activeAssignmentsCount: 6, maxCapacity: 5, eligible: true },
+        { courierSub: 'courier-ineligible', fullName: 'Ineligible Over', activeAssignmentsCount: 6, maxCapacity: 5, eligible: false },
+      ],
+    }))
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Select SWD-TEST-1' }))
+
+    // All couriers remain visible in workload monitoring with distinct status badges
+    expect(screen.getByText(/Zero Courier · 0 active assignments · Capacity 5 · Eligible/)).toBeInTheDocument()
+    expect(screen.getByText(/Four Courier · 4 active assignments · Capacity 5 · Eligible/)).toBeInTheDocument()
+    expect(screen.getByText(/Sinthuha Nadesan · 5 active assignments · Capacity 5 · At capacity/)).toBeInTheDocument()
+    expect(screen.getByText(/Over Courier · 6 active assignments · Capacity 5 · Over capacity/)).toBeInTheDocument()
+    expect(screen.getByText(/Ineligible Over · 6 active assignments · Capacity 5 · Not eligible/)).toBeInTheDocument()
+
+    expect(screen.getAllByText('Available')).toHaveLength(2)
+    expect(screen.getByText('Capacity Reached')).toBeInTheDocument()
+    expect(screen.getByText('Over Capacity')).toBeInTheDocument()
+    expect(screen.getByText('Not Eligible')).toBeInTheDocument()
+
+    // Full and over-capacity couriers are disabled in the select, ineligible is omitted
+    expect(screen.getByRole('option', { name: /Zero Courier/ })).toBeEnabled()
+    expect(screen.getByRole('option', { name: /Four Courier/ })).toBeEnabled()
+    expect(screen.getByRole('option', { name: /Sinthuha Nadesan/ })).toBeDisabled()
+    expect(screen.getByRole('option', { name: /Over Courier/ })).toBeDisabled()
+    expect(screen.queryByRole('option', { name: /Ineligible Over/ })).not.toBeInTheDocument()
+
+    // Selecting 0/5 then 4/5 enables Confirm assignment
+    await user.selectOptions(screen.getByLabelText('Eligible courier'), 'courier-zero')
+    expect(screen.getByRole('button', { name: 'Confirm assignment' })).toBeEnabled()
+    await user.selectOptions(screen.getByLabelText('Eligible courier'), 'courier-four')
+    expect(screen.getByRole('button', { name: 'Confirm assignment' })).toBeEnabled()
+  })
+  it('disables Confirm assignment when all eligible couriers are at or over capacity', async () => {
+    vi.mocked(fetch).mockResolvedValue(dashboard({
+      ...dashboardFixture,
+      availableCouriers: [
+        { courierSub: 'courier-five', fullName: 'Sinthuha Nadesan', activeAssignmentsCount: 5, maxCapacity: 5, eligible: true },
+        { courierSub: 'courier-six', fullName: 'Over Courier', activeAssignmentsCount: 6, maxCapacity: 5, eligible: true },
+      ],
+    }))
+    setup()
+    const user = userEvent.setup()
+    expect(await screen.findByText('All eligible couriers have reached capacity.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Select SWD-TEST-1' }))
+    expect(screen.getByRole('option', { name: /Sinthuha Nadesan/ })).toBeDisabled()
+    expect(screen.getByRole('option', { name: /Over Courier/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Confirm assignment' })).toBeDisabled()
+  })
+  it('shows capacity reached message and refreshes when backend returns 409 COURIER_CAPACITY_REACHED', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(dashboard({
+        ...dashboardFixture,
+        availableCouriers: [
+          { courierSub: 'courier-1', fullName: 'Test Courier', activeAssignmentsCount: 4, maxCapacity: 5, eligible: true },
+        ],
+      }))
+      .mockResolvedValueOnce(json({ status: 409, code: 'COURIER_CAPACITY_REACHED', detail: 'Courier capacity reached. Please select another available courier.' }, 409))
+      .mockResolvedValueOnce(dashboard({
+        ...dashboardFixture,
+        availableCouriers: [
+          { courierSub: 'courier-1', fullName: 'Test Courier', activeAssignmentsCount: 5, maxCapacity: 5, eligible: true },
+        ],
+      }))
+    setup()
+    const user = await select()
+    await user.click(screen.getByRole('button', { name: 'Confirm assignment' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Courier capacity reached. Please select another available courier.')
+    expect(await screen.findByText('Capacity Reached')).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
 })
