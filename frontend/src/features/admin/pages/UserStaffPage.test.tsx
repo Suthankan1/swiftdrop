@@ -373,3 +373,62 @@ describe('Protected session isolation', () => {
     expect(screen.queryByRole('button', { name: 'Retry read' })).not.toBeInTheDocument()
   })
 })
+
+describe('first staff assignment from a user row', () => {
+  function firstApi() {
+    const api = provider()
+    api.users.mockResolvedValue(adminPage([{ ...adminUser, enabled: true, staffProfileId: null }]))
+    return { ...api, firstAssignment: {
+      history: vi.fn().mockResolvedValue([]), recover: vi.fn(),
+      zones: vi.fn().mockResolvedValue([{ zoneCode: 'ZONE_1', name: 'Colombo' }]),
+      assign: vi.fn().mockResolvedValue(adminStaff.profileId),
+    } }
+  }
+  it('requires an explicit choice, supports cancellation and confirms a selected courier zone once', async () => {
+    const api = firstApi(), user = userEvent.setup()
+    setup({ api })
+    await user.click(await screen.findByRole('button', { name: 'Assign staff role' }))
+    expect(screen.getByRole('button', { name: 'Review assignment' })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('Staff role'), 'COURIER')
+    await screen.findByRole('option', { name: 'Colombo' })
+    await user.selectOptions(screen.getByLabelText('Courier zone (optional)'), 'ZONE_1')
+    await user.click(screen.getByRole('button', { name: 'Review assignment' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(api.firstAssignment.assign).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Review assignment' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm action' }))
+    await screen.findByRole('heading', { name: 'Staff details' })
+    expect(api.firstAssignment.assign).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({profileId: adminUser.profileId}),
+      'COURIER', 'ZONE_1', expect.any(AbortSignal))
+  })
+  it('leaves an uncertain grant available for explicit audit recovery', async () => {
+    const api = firstApi(), user = userEvent.setup()
+    api.firstAssignment.assign.mockImplementation(async () => {
+      api.firstAssignment.history.mockResolvedValue([{ id: staffAudit.id, role: 'ADMIN', outcome: 'PENDING_RETRY' }])
+      throw new AdminManagementError('unconfirmed')
+    })
+    setup({ api })
+    await user.click(await screen.findByRole('button', { name: 'Assign staff role' }))
+    await user.selectOptions(screen.getByLabelText('Staff role'), 'ADMIN')
+    await user.click(screen.getByRole('button', { name: 'Review assignment' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm action' }))
+    await screen.findByRole('heading', { name: 'Assignment unconfirmed' })
+    await screen.findByRole('button', { name: 'Review recovery' })
+    expect(screen.getByRole('button', { name: 'Review assignment' })).toBeDisabled()
+    expect(api.firstAssignment.assign).toHaveBeenCalledTimes(1)
+    expect(api.firstAssignment.recover).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Review recovery' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm action' }))
+    await waitFor(() => expect(api.firstAssignment.recover).toHaveBeenCalledTimes(1))
+    expect(api.firstAssignment.assign).toHaveBeenCalledTimes(1)
+  })
+  it('offers the existing profile directly and keeps the audit accessible', async () => {
+    const api = firstApi()
+    api.users.mockResolvedValue(adminPage([{ ...adminUser, enabled: true, staffProfileId: adminStaff.profileId }]))
+    setup({ api })
+    expect(await screen.findByRole('link', { name: 'Staff details' })).toHaveAttribute('href', detailPath)
+    expect(screen.queryByRole('button', { name: 'Assign staff role' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Assignment audit' }))
+    expect(screen.queryByRole('combobox', { name: 'Staff role' })).toBeNull()
+  })
+})

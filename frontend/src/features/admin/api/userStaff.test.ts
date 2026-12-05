@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { zone as pricingZone } from '../../../test/pricingAdminFixture'
 import { adminPage, adminStaff, adminUser, provisionStaff, staffAudit, deferred } from '../../../test/adminManagementFixture'
 import { adminHttpError, canRecover, canSuspend, createAdminManagementApi, parseAdminPage, parseAdminStaff, parseAdminUser, parseStaffAudit, provisionProblem, type ProvisionStaff, type StaffRole, type StaffStatus } from './userStaff'
 
@@ -165,5 +166,29 @@ describe('Gateway administration adapter', () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
     controller.abort(); pending.resolve(response(adminPage([adminUser])))
     await expect(read).rejects.toMatchObject({ name: 'AbortError' })
+  })
+})
+
+describe('first assignment command', () => {
+  it('reads active zones from bounded Pricing admin pages', async () => {
+    const { api, fetch } = setup()
+    const items = Array.from({length: 20}, (_, i) => ({ ...pricingZone,
+      id: `70000000-0000-0000-0000-${String(i).padStart(12, '0')}`, active: false }))
+    fetch.mockResolvedValueOnce(response({ page: 0, size: 20, totalElements: 21, items }))
+      .mockResolvedValueOnce(response({ page: 1, size: 20, totalElements: 21, items: [pricingZone] }))
+    await expect(api.firstAssignment!.zones(signal())).resolves.toEqual([{zoneCode: pricingZone.zoneCode, name: pricingZone.name}])
+    expect(fetch.mock.calls[1]?.[0]).toBe('https://gateway.example.test/api/v1/admin/pricing/zones?page=1&size=20')
+    fetch.mockResolvedValueOnce(response({ page: 0, size: 20, totalElements: 201, items }))
+    await expect(api.firstAssignment!.zones(signal())).rejects.toMatchObject({ kind: 'unavailable' })
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+  it('sends only role and optional zone and checks the account binding', async () => {
+    const binding = { accountProfileId: adminUser.profileId, profileId: adminStaff.profileId, role: 'ADMIN' }
+    const { api, fetch } = setup(binding)
+    await expect(api.firstAssignment!.assign(adminUser, 'ADMIN', null, signal())).resolves.toBe(adminStaff.profileId)
+    expect(fetch).toHaveBeenCalledWith(`https://gateway.example.test/api/v1/admin/users/${adminUser.profileId}/staff`,
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({role: 'ADMIN', assignedZone: null}) }))
+    fetch.mockResolvedValue(response({ ...binding, accountProfileId: adminStaff.profileId }))
+    await expect(api.firstAssignment!.assign(adminUser, 'ADMIN', null, signal())).rejects.toMatchObject({ kind: 'unconfirmed' })
   })
 })
