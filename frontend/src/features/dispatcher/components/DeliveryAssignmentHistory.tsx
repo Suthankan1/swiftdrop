@@ -6,6 +6,7 @@ import { Badge } from '../../../components/ui/Badge'
 import { createDispatcherApi, DispatcherError, type HistoricalParcelItem } from '../api/dispatcher'
 import { ParcelHistoryTimeline } from './ParcelHistoryTimeline'
 import { AssignmentHistoryTimeline } from './AssignmentHistoryTimeline'
+import { courierDirectoryFrom, courierLabel, formatHistoryDate } from './historyLabels'
 
 function getStatusBadgeVariant(status: string): 'primary' | 'success' | 'danger' | 'neutral' {
   switch (status) {
@@ -34,7 +35,6 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
   const [page, setPage] = useState(0)
   const pageSize = 10
   const [trackingSearch, setTrackingSearch] = useState('')
-  const [parcelIdSearch, setParcelIdSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [courierFilter, setCourierFilter] = useState('')
   const [startDate, setStartDate] = useState('')
@@ -42,11 +42,6 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
 
   const handleTrackingSearchChange = (value: string) => {
     setTrackingSearch(value)
-    setPage(0)
-  }
-
-  const handleParcelIdSearchChange = (value: string) => {
-    setParcelIdSearch(value)
     setPage(0)
   }
 
@@ -73,6 +68,18 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
   // Expanded history tracking: parcelId -> 'status' | 'assignment' | null
   const [expandedParcelId, setExpandedParcelId] = useState<string | null>(null)
   const [expandedType, setExpandedType] = useState<'status' | 'assignment' | null>(null)
+
+  // Courier names for display. Failure is non-fatal: rows fall back to a short courier reference.
+  const directoryQuery = useQuery({
+    queryKey: ['private', 'dispatcher-history-courier-directory', subject] as const,
+    queryFn: async ({ signal }) => courierDirectoryFrom((await api.dashboard(0, 50, signal)).availableCouriers),
+    enabled:
+      auth.snapshot.status === 'authenticated' &&
+      (auth.snapshot.roles.includes('DISPATCHER') || auth.snapshot.roles.includes('ADMIN')),
+    staleTime: 60_000,
+    retry: false,
+  })
+  const courierDirectory = directoryQuery.data
 
   // Query for historical parcel list
   const listQueryKey = ['private', 'dispatcher-parcel-history-list', subject, page, pageSize] as const
@@ -150,16 +157,15 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
         const q = trackingSearch.trim().toLowerCase()
         if (!p.trackingNumber.toLowerCase().includes(q)) return false
       }
-      if (parcelIdSearch.trim()) {
-        const q = parcelIdSearch.trim().toLowerCase()
-        if (!p.parcelId.toLowerCase().includes(q)) return false
-      }
       if (statusFilter !== 'ALL') {
         if (p.currentStatus !== statusFilter) return false
       }
       if (courierFilter.trim()) {
         const q = courierFilter.trim().toLowerCase()
-        if (!p.activeCourierSub || !p.activeCourierSub.toLowerCase().includes(q)) return false
+        const sub = p.activeCourierSub
+        if (!sub) return false
+        const name = courierDirectory?.get(sub)?.toLowerCase() ?? ''
+        if (!name.includes(q) && !sub.toLowerCase().includes(q)) return false
       }
       if (startDate) {
         const start = new Date(startDate).getTime()
@@ -172,7 +178,7 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
       }
       return true
     })
-  }, [listQuery.data?.items, trackingSearch, parcelIdSearch, statusFilter, courierFilter, startDate, endDate])
+  }, [listQuery.data?.items, trackingSearch, statusFilter, courierFilter, startDate, endDate, courierDirectory])
 
   const totalPages = listQuery.data?.totalPages ?? 1
   const currentPage = listQuery.data?.currentPage ?? 0
@@ -231,20 +237,6 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
         </div>
 
         <div>
-          <label htmlFor="filter-parcel-id" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px', color: 'var(--color-heading)' }}>
-            Parcel ID
-          </label>
-          <input
-            id="filter-parcel-id"
-            type="search"
-            placeholder="Search parcel ID..."
-            value={parcelIdSearch}
-            onChange={e => handleParcelIdSearchChange(e.target.value)}
-            style={{ width: '100%', fontSize: '0.82rem', padding: '5px 8px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)' }}
-          />
-        </div>
-
-        <div>
           <label htmlFor="filter-status" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px', color: 'var(--color-heading)' }}>
             Parcel Status
           </label>
@@ -266,12 +258,12 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
 
         <div>
           <label htmlFor="filter-courier" style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '2px', color: 'var(--color-heading)' }}>
-            Courier Sub
+            Courier
           </label>
           <input
             id="filter-courier"
             type="search"
-            placeholder="Filter by courier..."
+            placeholder="Name or code..."
             value={courierFilter}
             onChange={e => handleCourierFilterChange(e.target.value)}
             style={{ width: '100%', fontSize: '0.82rem', padding: '5px 8px', borderRadius: '4px', border: '1px solid var(--sd-border, #ccc)' }}
@@ -385,9 +377,6 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
                         {parcel.currentStatus}
                       </Badge>
                     </div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--color-muted)', marginTop: '3px', fontFamily: 'monospace' }}>
-                      ID: {parcel.parcelId}
-                    </div>
                     <div style={{ fontSize: '0.82rem', marginTop: '4px' }}>
                       <span className="muted">Route:</span> {route}
                       {parcel.weightKg !== undefined && (
@@ -401,10 +390,10 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', fontSize: '0.82rem' }}>
                     <div>
                       <span className="muted">Assigned courier:</span>{' '}
-                      <strong>{parcel.activeCourierSub || 'Unassigned'}</strong>
+                      <strong>{courierLabel(parcel.activeCourierSub, courierDirectory)}</strong>
                     </div>
                     <div className="muted" style={{ fontSize: '0.78rem' }}>
-                      Created: {new Date(parcel.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                      Created: {formatHistoryDate(parcel.createdAt)}
                     </div>
 
                     {/* Actions */}
@@ -451,6 +440,8 @@ export function DeliveryAssignmentHistory({ api: customApi }: { api?: ReturnType
                   <div style={{ borderTop: '1px solid var(--sd-border, #e0e5d8)' }}>
                     <AssignmentHistoryTimeline
                       history={assignmentHistoryQuery.data ?? []}
+                      courierDirectory={courierDirectory}
+                      currentSubject={subject}
                       isLoading={assignmentHistoryQuery.isLoading}
                       error={assignmentHistoryQuery.isError ? (assignmentHistoryQuery.error instanceof Error ? assignmentHistoryQuery.error.message : 'Unable to load history. Please try again.') : null}
                       onRetry={() => { void assignmentHistoryQuery.refetch() }}

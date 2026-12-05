@@ -1,25 +1,14 @@
 import type { AssignmentAuditEntry } from '../api/dispatcherContracts'
 import { Badge } from '../../../components/ui/Badge'
+import { actorLabel, courierLabel, formatHistoryDate, reasonLabel, type CourierDirectory } from './historyLabels'
 
 interface AssignmentHistoryTimelineProps {
   history: AssignmentAuditEntry[]
   isLoading?: boolean
   error?: string | null
   onRetry?: () => void
-}
-
-function formatTimelineDate(isoString: string): string {
-  if (!isoString) return 'Time not recorded'
-  const d = new Date(isoString)
-  if (Number.isNaN(d.getTime())) return isoString
-  return d.toLocaleString([], {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
+  courierDirectory?: CourierDirectory
+  currentSubject?: string | null
 }
 
 function getActionBadgeVariant(action: string): 'primary' | 'success' | 'danger' | 'neutral' {
@@ -42,6 +31,8 @@ export function AssignmentHistoryTimeline({
   isLoading,
   error,
   onRetry,
+  courierDirectory,
+  currentSubject,
 }: AssignmentHistoryTimelineProps) {
   if (isLoading) {
     return (
@@ -118,47 +109,38 @@ export function AssignmentHistoryTimeline({
                 {entry.action}
               </Badge>
               <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
-                Courier: {entry.courierSub}
+                {courierLabel(entry.courierSub, courierDirectory)}
               </span>
               {entry.previousCourierSub && (
                 <span className="muted" style={{ fontSize: '0.78rem' }}>
-                  (Previous: {entry.previousCourierSub})
+                  (previously {courierLabel(entry.previousCourierSub, courierDirectory)})
                 </span>
               )}
               <span style={{ fontSize: '0.78rem', color: 'var(--color-muted)' }}>
-                {formatTimelineDate(entry.occurredAt)}
+                {formatHistoryDate(entry.occurredAt)}
               </span>
-              {entry.parcelVersion !== null && (
-                <span
-                  style={{
-                    fontSize: '0.75rem',
-                    padding: '1px 6px',
-                    borderRadius: '4px',
-                    background: 'rgba(0,0,0,0.05)',
-                    fontFamily: 'monospace',
-                  }}
-                >
-                  v{entry.parcelVersion}
-                </span>
-              )}
             </div>
 
             <div style={{ marginTop: '4px', fontSize: '0.82rem', color: '#4b5563' }}>
               <span>
-                <strong>Actor:</strong> {entry.actorSub} {entry.actorRole ? `(${entry.actorRole})` : ''}
+                <strong>By:</strong> {actorLabel(entry.actorSub, entry.actorRole, currentSubject)}
               </span>
               {entry.reason && (
                 <span style={{ marginLeft: '12px' }}>
-                  <strong>Reason:</strong> {entry.reason}
+                  <strong>Reason:</strong> {reasonLabel(entry.reason)}
                 </span>
               )}
             </div>
 
-            {entry.assignmentId && (
-              <div style={{ marginTop: '2px', fontSize: '0.75rem', color: 'var(--color-muted)', fontFamily: 'monospace' }}>
-                Assignment ID: {entry.assignmentId}
+            <details style={{ marginTop: '4px', fontSize: '0.75rem', color: 'var(--color-muted)' }}>
+              <summary style={{ cursor: 'pointer' }}>Technical details</summary>
+              <div style={{ marginTop: '4px', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                <div>Assignment ID: {entry.assignmentId}</div>
+                <div>Courier ID: {entry.courierSub}</div>
+                <div>Actor ID: {entry.actorSub}</div>
+                {entry.parcelVersion !== null && <div>Parcel version: {entry.parcelVersion}</div>}
               </div>
-            )}
+            </details>
           </div>
         ))}
       </div>
