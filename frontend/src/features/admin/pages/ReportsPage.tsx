@@ -88,7 +88,7 @@ function OverviewContent({ data, updatedAt, refreshing }: { data: AdminDashboard
     <Freshness updatedAt={updatedAt} refreshing={refreshing} />
     <div className="courier-summary-grid" role="group" aria-label="Today's operations metrics">
       <Metric label="Parcels today" value={formatCount(data.totalParcelsCount)} caption="Parcels created or active in today's reporting day" />
-      <Metric label="Currently on the way" value={formatCount(data.activeParcelsCount)} caption="Picked up, in transit or out for delivery" />
+      <Metric label="Currently on the way" value={formatCount(data.activeParcelsCount)} caption="Picked up, in transit or out for delivery (includes earlier bookings)" />
       <Metric label="Terminal success rate" value={formatRate(data.terminalSuccessRate)}
         caption="Delivered ÷ (delivered + failed) today. Shows 0.0% until a parcel is delivered or fails." />
       <Metric label="Merchants awaiting review" value={formatCount(data.pendingMerchantsCount)} caption={<Link to="/admin/merchants">Review pending merchants</Link>} />

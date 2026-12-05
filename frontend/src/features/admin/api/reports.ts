@@ -123,7 +123,8 @@ export function parseAdminDashboard(value: unknown): AdminDashboardSummary {
     terminalSuccessRate: typeof rate === 'number' && Number.isFinite(rate) && rate >= 0 && rate <= 1 ? rate : invalid(),
     recentPendingMerchants,
   }
-  if (result.activeParcelsCount > result.totalParcelsCount || recentPendingMerchants.length > result.pendingMerchantsCount) invalid()
+  // activeParcelsCount counts all currently in-flight parcels including earlier bookings, so it is not bounded by today's totalParcelsCount.
+  if (recentPendingMerchants.length > result.pendingMerchantsCount) invalid()
   return result
 }
 

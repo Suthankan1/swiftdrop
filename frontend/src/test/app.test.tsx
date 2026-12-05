@@ -276,4 +276,25 @@ describe('shared application routes', () => {
     renderRoute('/merchant/credentials', merchantAuth)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/api credentials/i)
   })
+
+  it('renders Register a business on home as a workspace card with an icon only for non-merchant accounts', () => {
+    const customerAuth: AuthContextValue = {
+      ...anonymousAuth,
+      snapshot: { status: 'authenticated', subject: 'customer-home-sub', roles: ['CUSTOMER'] },
+    }
+    const { unmount } = renderRoute('/', customerAuth)
+    const enrollHeading = screen.getByRole('heading', { level: 3, name: 'Register a business' })
+    const enrollCard = enrollHeading.closest('article')
+    expect(enrollCard).not.toBeNull()
+    expect(enrollCard?.querySelector('.workspace-icon svg')).not.toBeNull()
+    expect(within(enrollCard!).getByRole('link', { name: 'Register a business' })).toHaveAttribute('href', '/merchant/enroll')
+    unmount()
+
+    const merchantAuth: AuthContextValue = {
+      ...anonymousAuth,
+      snapshot: { status: 'authenticated', subject: 'merchant-home-sub', roles: ['MERCHANT'] },
+    }
+    renderRoute('/', merchantAuth)
+    expect(screen.queryByRole('heading', { level: 3, name: 'Register a business' })).not.toBeInTheDocument()
+  })
 })
