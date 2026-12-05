@@ -13,6 +13,9 @@ public interface IdentityReconciliationAuditRepository extends Repository<Identi
 
     Optional<IdentityReconciliationAudit> findById(UUID id);
 
+    Optional<IdentityReconciliationAudit> findFirstByTargetSubAndCorrelationIdOrderByCreatedAtDesc(
+            String targetSub, String correlationId);
+
     List<IdentityReconciliationAudit> findByTargetSub(String targetSub);
 
     List<IdentityReconciliationAudit> findByTargetSubOrderByCreatedAtDesc(String targetSub);

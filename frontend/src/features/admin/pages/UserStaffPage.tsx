@@ -5,6 +5,8 @@ import { useAuth } from '../../../auth/context'
 import { adminFailure, canRecover, canSuspend, createAdminManagementApi, isProfileId, provisionProblem, staffRoles, staffStatuses,
   type AdminManagementApi, type AdminPage, type AdminStaff, type ProvisionStaff, type StaffCommand, type StaffFilters } from '../api/userStaff'
 import { useAdminCommand, useAdminQuery, type AdminScope } from '../hooks/useAdminManagement'
+import { FirstStaffAssignment } from '../components/FirstStaffAssignment'
+import type { AdminUser } from '../api/userStaff'
 import { StaffConfirmation } from '../components/StaffConfirmation'
 import { formatDateTime } from '../../customer/components/customerUiUtils'
 import { Button } from '../../../components/ui/Button'
@@ -67,6 +69,7 @@ function Badge({ value }: { value: string }) {
 function Users({ api, scope }: { api: AdminManagementApi; scope: AdminScope }) {
   const [page, setPage] = useState(0)
   const [searchInput, setSearchInput] = useState(''), [search, setSearch] = useState('')
+  const [selected, setSelected] = useState<AdminUser | null>(null)
   const [confirmUser, setConfirmUser] = useState<{ profileId: string; enabled: boolean; label: string } | null>(null)
   const [editUser, setEditUser] = useState<{ profileId: string; label: string; fullName: string; phoneNumber: string; originalName: string } | null>(null)
   const command = useAdminCommand(scope)
@@ -80,6 +83,7 @@ function Users({ api, scope }: { api: AdminManagementApi; scope: AdminScope }) {
       {search && <Button type="button" variant="secondary" size="sm" onClick={() => { setSearchInput(''); setSearch(''); setPage(0) }}>Clear</Button>}
     </form>
     {command.feedback && <p role={command.feedback.error ? 'alert' : 'status'}>{command.feedback.text}</p>}
+    {selected && api.firstAssignment && <FirstStaffAssignment key={selected.profileId} user={query.data?.content.find(row => row.profileId === selected.profileId) ?? selected} api={api.firstAssignment} scope={scope} refreshUser={() => { void query.refetch() }} close={() => setSelected(null)} />}
     {editUser && <form className="card admin-user-edit" aria-labelledby="admin-user-edit-heading" onSubmit={event => {
       event.preventDefault()
       const target = editUser
@@ -116,6 +120,9 @@ function Users({ api, scope }: { api: AdminManagementApi; scope: AdminScope }) {
         <tbody>{query.data.content.map(user => <tr key={user.profileId}><td>{user.fullName ?? 'Not provided'}</td><td><code>{user.keycloakSub}</code></td><td><code>{user.profileId}</code></td><td>{user.email ?? 'Not provided'}</td><td><time dateTime={user.createdAt}>{formatDateTime(user.createdAt)}</time></td>
           <td>{user.identityDeleted ? 'Deleted in sign-in provider' : user.enabled === true ? <Badge value="ACTIVE" /> : user.enabled === false ? <Badge value="SUSPENDED" /> : 'Not available right now'}</td>
           <td className="action-buttons-cell"><div className="table-actions">
+            {user.staffProfileId && <Link to={`/admin/staff/${user.staffProfileId}`}>Staff details</Link>}
+            {user.staffProfileId !== undefined && api.firstAssignment &&
+                <Button variant="secondary" size="sm" disabled={selected !== null} onClick={() => setSelected(user)}>{!user.staffProfileId && user.enabled && !user.identityDeleted ? 'Assign staff role' : 'Assignment audit'}</Button>}
             {api.setUserEnabled && !user.identityDeleted && typeof user.enabled === 'boolean' && <Button variant="secondary" size="sm" disabled={command.pending}
               onClick={() => setConfirmUser({ profileId: user.profileId, enabled: !user.enabled, label: user.fullName ?? user.email ?? user.profileId })}>
               {user.enabled ? 'Disable' : 'Enable'}</Button>}
@@ -164,7 +171,8 @@ function ProvisionForm({ api, scope }: { api: AdminManagementApi; scope: AdminSc
   const command = useAdminCommand(scope), navigate = useNavigate(), formId = useId()
   return <section className="card" aria-labelledby={`${formId}-heading`}>
     <h2 id={`${formId}-heading`}>Provision staff business profile</h2>
-    <p>Use an existing identity verified through the approved identity process. Accounts verifies the subject (or registered Account profile ID) and reconciles the selected approved role. This form does not create a login or handle credentials.</p>
+    <p>For a registered user, <Link to="/admin/users">assign a staff role from Users</Link>. Accounts fills in the staff details.</p>
+    <p>For manual provisioning, use an existing identity verified through the approved identity process. Accounts verifies the subject (or registered Account profile ID) and reconciles the selected approved role. This form does not create a login or handle credentials.</p>
     <form onSubmit={event => { event.preventDefault(); const error = provisionProblem(value); setProblem(error); if (!error && !command.pending) setConfirm({ ...value }) }}>
       <fieldset disabled={command.pending || confirm !== null} className="admin-management-filters"><legend>Staff binding</legend>
         {([{ name: 'keycloakSub', label: 'Existing identity subject', max: 255 }, { name: 'staffId', label: 'Staff ID', max: 50 }, { name: 'department', label: 'Department', max: 100 }, { name: 'assignedZone', label: 'Assigned zone (optional)', max: 100 }, { name: 'accountProfileId', label: 'Account profile ID (optional UUID)', max: 36 }] as const).map(field => <label key={field.name}>{field.label}<input required={['keycloakSub', 'staffId', 'department'].includes(field.name)} maxLength={field.max} value={value[field.name] ?? ''} onChange={event => setValue({ ...value, [field.name]: ['assignedZone', 'accountProfileId'].includes(field.name) ? event.target.value || null : event.target.value })} /></label>)}

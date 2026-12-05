@@ -64,7 +64,10 @@ public class AdminReadService {
         Page<AccountProfile> result = term.isEmpty()
                 ? accounts.findAll(pageable(page, size))
                 : accounts.findByEmailContainingIgnoreCaseOrFullNameContainingIgnoreCase(term, term, pageable(page, size));
-        return new AdminPageResponse<>(result.map(this::toUser).getContent(), page, size,
+        var subjects = result.getContent().stream().map(AccountProfile::getKeycloakSub).toList();
+        var staffIds = staff.findByKeycloakSubIn(subjects).stream().collect(
+                java.util.stream.Collectors.toMap(StaffProfile::getKeycloakSub, StaffProfile::getId));
+        return new AdminPageResponse<>(result.map(account -> toUser(account, staffIds.get(account.getKeycloakSub()))).getContent(), page, size,
                 result.getTotalElements(), result.getTotalPages(), result.isFirst(), result.isLast());
     }
 
@@ -132,7 +135,7 @@ public class AdminReadService {
                 .and(Sort.by(Sort.Direction.ASC, "id")));
     }
 
-    private AdminUserSummaryResponse toUser(AccountProfile profile) {
+    private AdminUserSummaryResponse toUser(AccountProfile profile, UUID staffProfileId) {
         Boolean enabled = null;
         boolean deleted = false;
         if (identityAdapter != null) {
@@ -146,7 +149,7 @@ public class AdminReadService {
             }
         }
         return new AdminUserSummaryResponse(profile.getId(), profile.getKeycloakSub(), profile.getEmail(),
-                profile.getFullName(), profile.getCreatedAt(), enabled, deleted);
+                profile.getFullName(), profile.getCreatedAt(), enabled, deleted, staffProfileId);
     }
 
     private AdminStaffSummaryResponse toStaff(StaffProfile profile) {

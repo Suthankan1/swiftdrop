@@ -30,6 +30,14 @@ describe('Dispatcher boundary adapters', () => {
     await expect(api.assign(command)).rejects.toMatchObject({ kind })
     expect(request).toHaveBeenCalledOnce()
   })
+  it('maps HTTP 409 COURIER_CAPACITY_REACHED to a capacity-reached error message without echoing raw detail', async () => {
+    const { api, request } = setup(async () => json({ status: 409, code: 'COURIER_CAPACITY_REACHED', detail: 'internal stack trace' }, 409))
+    await expect(api.assign(command)).rejects.toMatchObject({
+      kind: 'capacity-reached',
+      message: 'Courier capacity reached. Please select another available courier.',
+    })
+    expect(request).toHaveBeenCalledOnce()
+  })
   it.each([['UNAVAILABLE', 'unavailable'], ['UNAUTHENTICATED', 'auth-required'], ['FORBIDDEN', 'forbidden'], ['NOT_FOUND', 'forbidden'], ['DEADLINE_EXCEEDED', 'timeout'], ['INVALID_ARGUMENT', 'invalid-pagination']])('rejects GraphQL %s even with partial data', async (code, kind) => {
     const { api } = setup(async () => json({ data: { dispatcherDashboard: dashboardFixture }, errors: [{ message: 'private', extensions: { code } }] }))
     await expect(api.dashboard()).rejects.toMatchObject({ kind })

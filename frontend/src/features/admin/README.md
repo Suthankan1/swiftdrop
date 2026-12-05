@@ -121,21 +121,24 @@ Owner @pushmitha20; Accounts reviewer @Harithkeshan; security/Gateway reviewer
   makes the background inert, supports Cancel/Escape before submission and restores
   focus. A synchronous submission lock prevents duplicate commands.
 
-The user provider has no search/filter, status, role or detail operation. The
-staff summary has no name/email. These fields/actions are not invented. User
-editing/deletion/password reset and public provisioning are unavailable.
+On the Users page, search by name or email and choose **Assign staff role** for
+an enabled user. Select a role and optionally a courier zone, then review the
+access change. Accounts generates the staff ID and department. Existing staff
+have a **Staff details** link, including legacy profiles linked only by identity
+subject. Admins can also inspect the assignment audit for a disabled or unavailable identity.
 
 ### Source-verified API integration
 
 Checked the current Java controllers/records/reconciliation services, Gateway
 routes/security and merged [PR #238](https://github.com/Suthankan1/swiftdrop/pull/238).
-These are existing provider operations, not new frozen OpenAPI declarations.
+The registered-user assignment command is documented in the Accounts OpenAPI contract.
 Activate/deactivate remain explicitly **proposed** in the Accounts README and
 controller and are unavailable here.
 
 | Method | Gateway-relative path | Contract |
 | --- | --- | --- |
-| GET | `/api/v1/admin/users?page&size` | `AdminPageResponse<AdminUserSummaryResponse>` |
+| GET | `/api/v1/admin/users?page&size&q` | Paged user summaries with nullable staff profile ID |
+| POST | `/api/v1/admin/users/{accountProfileId}/staff` | Role and optional courier zone → confirmed account and staff IDs and role |
 | GET | `/api/v1/admin/staff?page&size&staffRole&businessStatus&assignedZone` | `AdminPageResponse<AdminStaffSummaryResponse>`; optional exact filters |
 | GET | `/api/v1/admin/staff/{profileId}` | immutable staff UUID; `AdminStaffSummaryResponse` |
 | GET | `/api/v1/admin/reconciliation/audit/{sub}` | safe staff-role audit projection only |
@@ -154,9 +157,12 @@ Business states are ACTIVE/SUSPENDED/INACTIVE; PENDING_RETRY is an audit outcome
 Only matching-subject/role SUCCESS or NO_OP confirms reconciliation. Provisioning
 requires a matching ACTIVE response binding. A 503, malformed 2xx, failed outcome
 or network interruption cannot produce success. Commands never automatically
-replay; success/conflicts/unknown outcomes refresh authoritative reads. Failed
-provisioning creates no local row. If no profile exists, the Accounts owner must
-inspect reconciliation for the submitted identity before retrying.
+replay; success/conflicts/unknown outcomes refresh authoritative reads.
+
+For first assignment, Accounts records a durable pending audit in an independent transaction
+and commits the staff profile before granting identity access. Review the user's assignment audit or the staff
+detail audit after a timeout. Explicit recovery rechecks the current business
+state and verifies the identity mappings.
 
 ### Security and session isolation
 

@@ -55,7 +55,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = {AdminReconciliationController.class, AdminReadController.class},
+@WebMvcTest(controllers = {AdminReconciliationController.class, FirstStaffAssignmentController.class, AdminReadController.class},
         excludeAutoConfiguration = org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration.class)
 @Import({ProfileSecurityConfiguration.class, ReconciliationProblemHandler.class, AdminReadProblemHandler.class})
 class AdminReconciliationHttpSecurityTest {
@@ -67,6 +67,9 @@ class AdminReconciliationHttpSecurityTest {
 
     @Autowired
     MockMvc mvc;
+
+    @MockitoBean
+    FirstStaffAssignment firstAssignment;
 
     @MockitoBean
     StaffRoleReconciliationService staffReconciliationService;
@@ -85,6 +88,17 @@ class AdminReconciliationHttpSecurityTest {
     private static final String subCourier = "courier-sub-003";
     private static final String subDispatcher = "dispatcher-sub-004";
     private static final String subMerchant = "merchant-sub-005";
+
+    @Test
+    void firstAssignmentRequiresAdminAtHttpBoundary() throws Exception {
+        String path = "/api/v1/admin/users/" + UUID.randomUUID() + "/staff";
+        String body = "{\"role\":\"COURIER\"}";
+        mvc.perform(post(path).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
+        String token = createSignedJwt(subCustomer, List.of("CUSTOMER"), trustedRsaKey);
+        mvc.perform(post(path).header("Authorization", "Bearer " + token).contentType("application/json")
+                .content(body)).andExpect(status().isForbidden());
+        org.mockito.Mockito.verifyNoInteractions(firstAssignment);
+    }
 
     @BeforeAll
     static void setUpServers() throws Exception {

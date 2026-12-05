@@ -36,6 +36,12 @@ public interface KeycloakIdentityAdapter {
      */
     Set<String> getUserRoles(String subject);
 
+    /** Approved application roles including inherited realm mappings. */
+    Set<String> getEffectiveRoles(String subject);
+
+    /** Verify removal of the default bundle without removing independent CUSTOMER mappings. */
+    boolean hasDefaultRoles(String subject);
+
     /**
      * Grants an approved role to the target user.
      * Fails closed if the role is not in the approved role allowlist.

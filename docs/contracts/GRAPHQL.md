@@ -33,7 +33,7 @@ Planned aggregate query families:
     - `courierSub` (`ID!`): Verified Keycloak subject UUID of the courier.
     - `fullName` (`String!`): Full name from Accounts profile.
     - `activeAssignmentsCount` (`Int!`): Authoritative count of parcels currently assigned to the courier in active states (`ASSIGNED`, `ACCEPTED`, `PICKED_UP`, `IN_TRANSIT`, `OUT_FOR_DELIVERY`), fetched from `DeliveryInternalService.GetCourierWorkloadSummary`.
-    - `maxCapacity` (`Int!`): Configurable operating advisory soft-cap per courier (default 5, per DEC-ASG-04).
+    - `maxCapacity` (`Int!`): Configurable maximum active assignments per courier (default 5 via `DISPATCHER_COURIER_MAX_CAPACITY`, aligned with Delivery hard-cap enforcement pending DEC-ASG-04 owner signoff).
     - `eligible` (`Boolean!`): Courier dispatch eligibility flag from Accounts eligibility verification.
   - **N+1 Prevention & Single-Batch Lookup:** Available couriers are first retrieved in a single call to `AccountsInternalService.GetAvailableCouriersSummary` (bounded to ceiling 50, deduplicated). Then, all courier IDs are passed in a single batch call to `DeliveryInternalService.GetCourierWorkloadSummary(courier_ids=[...])`. Under no circumstances does the resolver execute individual workload queries in a loop. If zero couriers are returned by Accounts, the Delivery workload gRPC call is skipped entirely.
   - **Operational Scoping & Security:**

@@ -1,5 +1,7 @@
 package com.swiftdrop.accountsservice.profile;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
@@ -16,6 +18,10 @@ public interface AccountProfileRepository extends Repository<AccountProfile, UUI
 
     Page<AccountProfile> findByEmailContainingIgnoreCaseOrFullNameContainingIgnoreCase(
             String email, String fullName, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from AccountProfile a where a.id = :id")
+    Optional<AccountProfile> lockById(@Param("id") UUID id);
 
     Optional<AccountProfile> findById(UUID id);
     Optional<AccountProfile> findByKeycloakSub(String keycloakSub);

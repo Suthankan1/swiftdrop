@@ -27,5 +27,5 @@ management:
 swiftdrop:
   graphql:
     dispatcher:
-      # DEC-ASG-04: Recommended operating capacity (advisory soft-cap). Defaults to 5 per runtime decision register.
+      # DEC-ASG-04: Default max active parcels per courier (5), aligned with delivery-service hard-cap enforcement pending owner signoff.
       courier-max-capacity: ${DISPATCHER_COURIER_MAX_CAPACITY:5}

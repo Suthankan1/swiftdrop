@@ -33,6 +33,20 @@ Only an authenticated actor with the `ADMIN` role may initiate staff provisionin
 - **Role Assignment:** Keycloak role mapping is reconciled via `POST /admin/realms/{realm}/users/{id}/role-mappings/realm`.
 - **Idempotency:** Re-provisioning an existing staff member with matching attributes is an idempotent `NO_OP` that verifies Keycloak role presence without duplicating database records. Conflicting attributes produce `409 Conflict`.
 
+For first assignment from the admin user directory, an ADMIN submits the registered
+account ID, role and optional courier zone to `POST /api/v1/admin/users/{accountProfileId}/staff`.
+Accounts resolves the identity, generates the staff ID and department, and records a pending audit
+in an independent transaction before committing the active business profile. Keycloak
+reconciliation then grants the approved role and removes the default role bundle.
+Separate customer mappings survive this operation. A successful response confirms
+the account binding, verified role mappings and committed audit outcome.
+
+An identical request returns the same binding. A different role or zone conflicts.
+Recovery serializes with assignment for the same account and checks the current
+staff status before any grant. If a staff record is absent or suspended, it checks
+for and revokes a leftover target role. The existing manual provisioning endpoint
+continues to accept explicit staff attributes.
+
 ### 2.2 Business Status Synchronization
 Accounts defines staff lifecycle statuses: `ACTIVE`, `SUSPENDED`, `INACTIVE`.
 - **Active State:** Staff profile is `ACTIVE` and assigned one operational role (`COURIER`, `DISPATCHER`, or `ADMIN`).

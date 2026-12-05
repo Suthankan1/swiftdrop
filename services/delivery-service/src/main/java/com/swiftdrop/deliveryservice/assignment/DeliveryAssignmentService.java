@@ -7,6 +7,7 @@ import com.swiftdrop.deliveryservice.assignment.dto.CloseAssignmentRequest;
 import com.swiftdrop.deliveryservice.assignment.dto.ReassignCourierRequest;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentAccessDeniedException;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentConflictException;
+import com.swiftdrop.deliveryservice.assignment.exception.CourierCapacityReachedException;
 import com.swiftdrop.deliveryservice.assignment.exception.IneligibleCourierException;
 import com.swiftdrop.deliveryservice.assignment.exception.InvalidParcelStateException;
 import com.swiftdrop.deliveryservice.core.Parcel;
@@ -15,6 +16,7 @@ import com.swiftdrop.deliveryservice.core.ParcelNotFoundException;
 import com.swiftdrop.deliveryservice.core.ParcelRepository;
 import com.swiftdrop.deliveryservice.query.dto.PagedResponse;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -39,17 +41,29 @@ import java.util.UUID;
 public class DeliveryAssignmentService implements CourierAssignmentContract {
 
     private static final int MAX_AUDIT_ENTRIES = 200;
+    private static final int DEFAULT_COURIER_MAX_CAPACITY = 5;
+    private static final String CAPACITY_REACHED_MESSAGE =
+            "Courier capacity reached. Please select another available courier.";
 
     private final DeliveryAssignmentRepository assignmentRepository;
     private final ParcelRepository parcelRepository;
     private final CourierEligibilityClient courierEligibilityClient;
     private final DeliveryAssignmentAuditRepository assignmentAuditRepository;
+    private final int maxCourierCapacity;
 
     public DeliveryAssignmentService(
             DeliveryAssignmentRepository assignmentRepository,
             ParcelRepository parcelRepository,
             CourierEligibilityClient courierEligibilityClient) {
-        this(assignmentRepository, parcelRepository, courierEligibilityClient, null);
+        this(assignmentRepository, parcelRepository, courierEligibilityClient, null, DEFAULT_COURIER_MAX_CAPACITY);
+    }
+
+    public DeliveryAssignmentService(
+            DeliveryAssignmentRepository assignmentRepository,
+            ParcelRepository parcelRepository,
+            CourierEligibilityClient courierEligibilityClient,
+            DeliveryAssignmentAuditRepository assignmentAuditRepository) {
+        this(assignmentRepository, parcelRepository, courierEligibilityClient, assignmentAuditRepository, DEFAULT_COURIER_MAX_CAPACITY);
     }
 
     @Autowired
@@ -57,11 +71,16 @@ public class DeliveryAssignmentService implements CourierAssignmentContract {
             DeliveryAssignmentRepository assignmentRepository,
             ParcelRepository parcelRepository,
             CourierEligibilityClient courierEligibilityClient,
-            @Autowired(required = false) DeliveryAssignmentAuditRepository assignmentAuditRepository) {
+            @Autowired(required = false) DeliveryAssignmentAuditRepository assignmentAuditRepository,
+            @Value("${swiftdrop.delivery.assignment.courier-max-capacity:5}") int maxCourierCapacity) {
+        if (maxCourierCapacity < 1) {
+            throw new IllegalArgumentException("maxCourierCapacity must be >= 1: " + maxCourierCapacity);
+        }
         this.assignmentRepository = assignmentRepository;
         this.parcelRepository = parcelRepository;
         this.courierEligibilityClient = courierEligibilityClient;
         this.assignmentAuditRepository = assignmentAuditRepository;
+        this.maxCourierCapacity = maxCourierCapacity;
     }
 
     // --- CourierAssignmentContract Implementation ---
@@ -335,14 +354,21 @@ public class DeliveryAssignmentService implements CourierAssignmentContract {
         }
 
         // 6. Courier business eligibility verification via Accounts Service (DEC-ASG-01 / IF-GRPC-01)
-        CourierEligibilityResult eligibility = courierEligibilityClient.checkEligibility(request.courierSub());
+        if (request.courierSub() == null || request.courierSub().isBlank()) {
+            throw new IneligibleCourierException("Courier subject cannot be blank.");
+        }
+        String targetCourierSub = request.courierSub().trim();
+        CourierEligibilityResult eligibility = courierEligibilityClient.checkEligibility(targetCourierSub);
         if (!eligibility.isApproved()) {
             throw new IneligibleCourierException(
                     "The selected courier is not eligible for assignment: " + eligibility.rejectionReason()
             );
         }
 
-        // 7. Atomically increment parcel version and save assignment
+        // 7. Transaction-scoped per-courier lock + hard capacity check (DEC-ASG-04)
+        enforceCourierCapacity(targetCourierSub);
+
+        // 8. Atomically increment parcel version and save assignment
         Instant now = Instant.now();
         parcel.setUpdatedAt(now);
         parcel.setVersion(parcel.getVersion() + 1);
@@ -353,7 +379,7 @@ public class DeliveryAssignmentService implements CourierAssignmentContract {
         DeliveryAssignment assignment = new DeliveryAssignment(
                 assignmentId,
                 parcel.getParcelId(),
-                request.courierSub().trim(),
+                targetCourierSub,
                 dispatcherSub,
                 now,
                 null,
@@ -364,7 +390,7 @@ public class DeliveryAssignmentService implements CourierAssignmentContract {
         recordAudit(
                 parcel.getParcelId(),
                 assignmentId,
-                request.courierSub().trim(),
+                targetCourierSub,
                 "ASSIGNED",
                 dispatcherSub,
                 resolveRole(roles),
@@ -378,7 +404,7 @@ public class DeliveryAssignmentService implements CourierAssignmentContract {
         return new AssignmentResponse(
                 assignmentId,
                 parcel.getParcelId(),
-                request.courierSub().trim(),
+                targetCourierSub,
                 true,
                 now,
                 dispatcherSub,
@@ -467,7 +493,10 @@ public class DeliveryAssignmentService implements CourierAssignmentContract {
             );
         }
 
-        // 9. Atomically deactivate old assignment and create new assignment
+        // 9. Transaction-scoped per-courier lock + hard capacity check for replacement courier (DEC-ASG-04)
+        enforceCourierCapacity(replacementCourierSub);
+
+        // 10. Atomically deactivate old assignment and create new assignment
         Instant now = Instant.now();
         currentAssignment.setActive(false);
         currentAssignment.setEndedAt(now);
@@ -680,6 +709,14 @@ public class DeliveryAssignmentService implements CourierAssignmentContract {
                     occurredAt
             );
             assignmentAuditRepository.save(audit);
+        }
+    }
+
+    private void enforceCourierCapacity(String normalizedCourierSub) {
+        assignmentRepository.lockCourierForAssignment(normalizedCourierSub);
+        int activeCount = assignmentRepository.countByCourierSubAndActiveTrue(normalizedCourierSub);
+        if (activeCount >= maxCourierCapacity) {
+            throw new CourierCapacityReachedException(CAPACITY_REACHED_MESSAGE);
         }
     }
 

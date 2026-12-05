@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { adminFailure } from '../api/userStaff'
+import { adminFailure, type AdminFailure } from '../api/userStaff'
 
 export interface AdminScope {
   prefix: readonly string[]
@@ -21,7 +21,7 @@ export function useAdminCommand(scope: AdminScope) {
   const cache = useQueryClient()
   const controller = useRef<AbortController | null>(null)
   const [pending, setPending] = useState(false)
-  const [feedback, setFeedback] = useState<{ error: boolean; text: string } | null>(null)
+  const [feedback, setFeedback] = useState<{ error: boolean; text: string; kind?: AdminFailure } | null>(null)
   useEffect(() => () => { controller.current?.abort() }, [])
   async function run<T>(command: (signal: AbortSignal) => Promise<T>, after?: (result: T) => void, settled?: () => void) {
     if (controller.current) return
@@ -37,7 +37,7 @@ export function useAdminCommand(scope: AdminScope) {
     } catch (error) {
       if (current.signal.aborted) return
       const failure = adminFailure(error)
-      setFeedback({ error: true, text: failure.kind === 'unavailable' || failure.kind === 'invalid-response' ? 'The operation outcome is not confirmed. Refresh the business profile and audit before continuing. The command was not replayed.' : failure.message })
+      setFeedback({ error: true, kind: failure.kind, text: failure.kind === 'unavailable' || failure.kind === 'invalid-response' ? 'The operation outcome is not confirmed. Refresh the business profile and audit before continuing. The command was not replayed.' : failure.message })
       await scope.fail(error, current.signal)
       if (!current.signal.aborted) await cache.invalidateQueries({ queryKey: scope.prefix })
     } finally {

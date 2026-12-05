@@ -1,3 +1,4 @@
+import { createPricingApi } from './pricingAdmin'
 import { getApiGatewayUrl } from '../../../config/env'
 /** Accounts #122/#107 DTO projections. All requests go through the configured Gateway. */
 export const staffRoles = ['COURIER', 'DISPATCHER', 'ADMIN'] as const
@@ -6,7 +7,7 @@ export const reconciliationOutcomes = ['SUCCESS', 'NO_OP', 'FAILED', 'PENDING_RE
 export type StaffRole = typeof staffRoles[number]
 export type StaffStatus = typeof staffStatuses[number]
 export type ReconciliationOutcome = typeof reconciliationOutcomes[number]
-export interface AdminUser { profileId: string; keycloakSub: string; email: string | null; fullName: string | null; createdAt: string; /** absent when Keycloak could not be read */ enabled?: boolean; /** deleted in Keycloak; the local profile remains */ identityDeleted?: boolean }
+export interface AdminUser { staffProfileId?: string | null; profileId: string; keycloakSub: string; email: string | null; fullName: string | null; createdAt: string; /** absent when Keycloak could not be read */ enabled?: boolean; /** deleted in Keycloak; the local profile remains */ identityDeleted?: boolean }
 export interface AdminStaff {
   profileId: string; accountProfileId: string | null; staffId: string; keycloakSub: string
   role: StaffRole; department: string; assignedZone: string | null; businessStatus: StaffStatus
@@ -65,7 +66,7 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T { ret
 function integer(value: unknown): number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : invalid() }
 export function parseAdminUser(value: unknown): AdminUser {
   const v = record(value)
-  return { profileId: uuid(v.profileId), keycloakSub: string(v.keycloakSub), email: nullable(v.email, 320), fullName: nullable(v.fullName), createdAt: date(v.createdAt), ...(typeof v.enabled === 'boolean' ? { enabled: v.enabled } : {}), ...(v.identityDeleted === true ? { identityDeleted: true } : {}) }
+  return { ...(v.staffProfileId === undefined ? {} : { staffProfileId: v.staffProfileId === null ? null : uuid(v.staffProfileId) }), profileId: uuid(v.profileId), keycloakSub: string(v.keycloakSub), email: nullable(v.email, 320), fullName: nullable(v.fullName), createdAt: date(v.createdAt), ...(typeof v.enabled === 'boolean' ? { enabled: v.enabled } : {}), ...(v.identityDeleted === true ? { identityDeleted: true } : {}) }
 }
 export function parseAdminStaff(value: unknown): AdminStaff {
   const v = record(value)
@@ -105,7 +106,15 @@ export function provisionProblem(value: ProvisionStaff): string | null {
 }
 export function canSuspend(staff: AdminStaff): boolean { return staff.businessStatus === 'ACTIVE' }
 export function canRecover(audit: StaffAudit): boolean { return audit.outcome === 'PENDING_RETRY' || audit.outcome === 'FAILED' }
+export interface AssignmentAudit { id: string; role: StaffRole; outcome: ReconciliationOutcome }
+export interface FirstAssignmentApi {
+  assign(user: AdminUser, role: StaffRole, zone: string | null, signal: AbortSignal): Promise<string>
+  history(user: AdminUser, signal: AbortSignal): Promise<AssignmentAudit[]>
+  recover(user: AdminUser, entry: AssignmentAudit, signal: AbortSignal): Promise<void>
+  zones(signal: AbortSignal): Promise<{zoneCode: string; name: string}[]>
+}
 export interface AdminManagementApi {
+  firstAssignment?: FirstAssignmentApi
   users: (page: number, signal: AbortSignal, search?: string) => Promise<AdminPage<AdminUser>>
   /** Enables or disables sign-in for an account; disabling ends its sessions. */
   setUserEnabled?: (profileId: string, enabled: boolean, signal: AbortSignal) => Promise<void>
@@ -143,6 +152,48 @@ export function createAdminManagementApi({ getAccessToken, gatewayUrl = getApiGa
     return `page=${page}&size=20`
   }
   return {
+    firstAssignment: {
+      async assign(user, role, zone, signal) {
+        const bounded = AbortSignal.any([signal, AbortSignal.timeout(30000)])
+        let raw: unknown
+        try { raw = await request(`/users/${uuid(user.profileId)}/staff`, bounded, 'POST', { role, assignedZone: zone }) }
+        catch (error) {
+          if (bounded.aborted && !signal.aborted) throw new AdminManagementError('unconfirmed')
+          throw error
+        }
+        try {
+          const v = record(raw)
+          if (v.accountProfileId !== user.profileId || v.role !== role) invalid()
+          return uuid(v.profileId)
+        } catch { throw new AdminManagementError('unconfirmed') }
+      },
+      async history(user, signal) {
+        const raw = await request(`/reconciliation/audit/${encodeURIComponent(user.keycloakSub)}`, signal)
+        if (!Array.isArray(raw)) invalid()
+        return raw.map(record).filter(v => v.action === 'PROVISION_STAFF' && v.correlationId === `first-staff:${user.profileId}`)
+          .map(v => {
+            if (v.targetSub !== user.keycloakSub) invalid()
+            return { id: uuid(v.id), role: oneOf(v.targetRole, staffRoles), outcome: oneOf(v.outcome, reconciliationOutcomes) }
+          })
+      },
+      async recover(user, entry, signal) {
+        const raw = record(await request(`/reconciliation/retry/${uuid(entry.id)}`, signal, 'POST'))
+        if (raw.subject !== user.keycloakSub || raw.roleName !== entry.role || !['SUCCESS', 'DENIED'].includes(String(raw.outcome)))
+          throw new AdminManagementError('unconfirmed')
+      },
+      async zones(signal) {
+        const pricing = createPricingApi({ getAccessToken, gatewayUrl, fetch: fetchRequest })
+        const active: {zoneCode: string; name: string}[] = []
+        const maxPages = 10
+        for (let page = 0; page < maxPages; page++) {
+          const result = await pricing.zones(page, signal)
+          if (result.totalElements > result.size * maxPages) throw new AdminManagementError('unavailable')
+          active.push(...result.items.filter(zone => zone.active).map(({ zoneCode, name }) => ({ zoneCode, name })))
+          if ((page + 1) * result.size >= result.totalElements) return active
+        }
+        throw new AdminManagementError('unavailable')
+      },
+    },
     users: async (page, signal, search) => {
       const term = search?.trim() ?? ''
       if (term.length > 100 || hasControls(term)) throw new AdminManagementError('validation')

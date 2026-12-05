@@ -13,6 +13,7 @@ import com.swiftdrop.deliveryservice.assignment.dto.AssignCourierRequest;
 import com.swiftdrop.deliveryservice.assignment.dto.AssignmentResponse;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentAccessDeniedException;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentConflictException;
+import com.swiftdrop.deliveryservice.assignment.exception.CourierCapacityReachedException;
 import com.swiftdrop.deliveryservice.assignment.exception.IneligibleCourierException;
 import com.swiftdrop.deliveryservice.assignment.exception.InvalidParcelStateException;
 import com.swiftdrop.deliveryservice.core.ParcelNotFoundException;
@@ -523,5 +524,48 @@ class AssignmentControllerSecurityTest {
                 .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
                 .andExpect(jsonPath("status").value(403))
                 .andExpect(jsonPath("code").value("ASSIGNMENT_FORBIDDEN"));
+    }
+
+    @Test
+    @DisplayName("18. Direct POST /api/v1/assignments when courier capacity reached returns 409 COURIER_CAPACITY_REACHED")
+    void capacityReachedOnAssignReturns409ProblemDetail() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        String dispatcherSub = "dispatcher-007";
+        String token = createTestToken(issuerUrl, "swiftdrop-api", dispatcherSub, List.of("DISPATCHER"), null, null, trustedRsaKey);
+
+        when(deliveryAssignmentService.assignCourier(any(AssignCourierRequest.class), eq(dispatcherSub), any()))
+                .thenThrow(new CourierCapacityReachedException("Courier capacity reached. Please select another available courier."));
+
+        mvc.perform(post("/api/v1/assignments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"parcelId\":\"" + parcelId + "\",\"courierSub\":\"c-full\",\"expectedVersion\":1}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("status").value(409))
+                .andExpect(jsonPath("title").value("Courier Capacity Reached"))
+                .andExpect(jsonPath("code").value("COURIER_CAPACITY_REACHED"))
+                .andExpect(jsonPath("detail").value("Courier capacity reached. Please select another available courier."));
+    }
+
+    @Test
+    @DisplayName("19. Direct POST /api/v1/assignments/reassign when replacement courier capacity reached returns 409")
+    void capacityReachedOnReassignReturns409ProblemDetail() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        String dispatcherSub = "dispatcher-007";
+        String token = createTestToken(issuerUrl, "swiftdrop-api", dispatcherSub, List.of("DISPATCHER"), null, null, trustedRsaKey);
+
+        when(deliveryAssignmentService.reassignCourier(any(com.swiftdrop.deliveryservice.assignment.dto.ReassignCourierRequest.class), eq(dispatcherSub), any()))
+                .thenThrow(new CourierCapacityReachedException("Courier capacity reached. Please select another available courier."));
+
+        mvc.perform(post("/api/v1/assignments/reassign")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"parcelId\":\"" + parcelId + "\",\"replacementCourierSub\":\"c-full\",\"expectedVersion\":2,\"reason\":\"BREAKDOWN\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("status").value(409))
+                .andExpect(jsonPath("code").value("COURIER_CAPACITY_REACHED"))
+                .andExpect(jsonPath("detail").value("Courier capacity reached. Please select another available courier."));
     }
 }

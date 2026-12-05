@@ -87,10 +87,13 @@ public class HttpKeycloakIdentityAdapter implements KeycloakIdentityAdapter {
             }
 
             JsonNode node = objectMapper.readTree(response.body());
-            String id = node.path("id").asText(subject);
+            String id = node.path("id").asText(null);
+            if (!subject.equals(id) || !node.path("enabled").isBoolean()) {
+                throw new KeycloakAdminUnavailableException("Incomplete or mismatched identity response");
+            }
             String username = node.path("username").asText("");
             String email = node.path("email").asText("");
-            boolean enabled = node.path("enabled").asBoolean(true);
+            boolean enabled = node.path("enabled").asBoolean();
 
             return Optional.of(new KeycloakUserIdentity(id, username, email, enabled));
         } catch (KeycloakAdminException e) {
@@ -102,13 +105,32 @@ public class HttpKeycloakIdentityAdapter implements KeycloakIdentityAdapter {
 
     @Override
     public Set<String> getUserRoles(String subject) {
+        return applicationRoles(readRealmMappings(subject, false));
+    }
+
+    @Override
+    public Set<String> getEffectiveRoles(String subject) {
+        return applicationRoles(readRealmMappings(subject, true));
+    }
+
+    @Override
+    public boolean hasDefaultRoles(String subject) {
+        return readRealmMappings(subject, false).contains("default-roles-" + properties.getRealm());
+    }
+
+    private Set<String> applicationRoles(Set<String> roles) {
+        return roles.stream().filter(KeycloakRoleAllowlist::isAllowedRole)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    private Set<String> readRealmMappings(String subject, boolean effective) {
         if (subject == null || subject.isBlank()) {
             return Collections.emptySet();
         }
 
         String encodedSub = URLEncoder.encode(subject.trim(), StandardCharsets.UTF_8);
         String url = properties.getServerUrl() + "/admin/realms/" + properties.getRealm() +
-                     "/users/" + encodedSub + "/role-mappings/realm";
+                     "/users/" + encodedSub + "/role-mappings/realm" + (effective ? "/composite" : "");
 
         HttpRequest request = createAdminRequest(url)
                 .GET()
@@ -132,13 +154,15 @@ public class HttpKeycloakIdentityAdapter implements KeycloakIdentityAdapter {
 
             JsonNode arrayNode = objectMapper.readTree(response.body());
             Set<String> roles = new HashSet<>();
-            if (arrayNode.isArray()) {
-                for (JsonNode item : arrayNode) {
-                    String roleName = item.path("name").asText(null);
-                    if (roleName != null && KeycloakRoleAllowlist.isAllowedRole(roleName)) {
-                        roles.add(roleName);
-                    }
+            if (arrayNode == null || !arrayNode.isArray()) {
+                throw new KeycloakAdminUnavailableException("Invalid identity role response");
+            }
+            for (JsonNode item : arrayNode) {
+                String roleName = item.path("name").asText(null);
+                if (roleName == null || roleName.isBlank()) {
+                    throw new KeycloakAdminUnavailableException("Invalid identity role mapping");
                 }
+                roles.add(roleName);
             }
             return Collections.unmodifiableSet(roles);
         } catch (KeycloakAdminException e) {

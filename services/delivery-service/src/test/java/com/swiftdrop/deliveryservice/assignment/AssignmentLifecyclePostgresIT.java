@@ -6,6 +6,7 @@ import com.swiftdrop.deliveryservice.assignment.dto.AssignmentResponse;
 import com.swiftdrop.deliveryservice.assignment.dto.CloseAssignmentRequest;
 import com.swiftdrop.deliveryservice.assignment.dto.ReassignCourierRequest;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentConflictException;
+import com.swiftdrop.deliveryservice.assignment.exception.CourierCapacityReachedException;
 import com.swiftdrop.deliveryservice.assignment.exception.IneligibleCourierException;
 import com.swiftdrop.deliveryservice.assignment.exception.InvalidParcelStateException;
 import com.swiftdrop.deliveryservice.core.Parcel;
@@ -604,6 +605,224 @@ class AssignmentLifecyclePostgresIT {
         assertThat(history.get(1).previousCourierSub()).isEqualTo("courier-1");
         assertThat(history.get(2).action()).isEqualTo("ASSIGNED");
         assertThat(history.get(2).courierSub()).isEqualTo("courier-1");
+    }
+
+    @Test
+    @DisplayName("Scenario H (BUG-DIS-01): Enforces hard cap at 5/5, rejects 6th, and restores eligibility after closure/terminal transition")
+    void testCapacityEnforcementAndClosureRecovery() {
+        String courier = "courier-cap-" + UUID.randomUUID();
+        Parcel[] parcels = new Parcel[6];
+        for (int i = 0; i < 6; i++) {
+            parcels[i] = createParcel();
+        }
+
+        // Assign 5 parcels (0/5 -> 5/5)
+        for (int i = 0; i < 5; i++) {
+            AssignmentResponse res = assignmentService.assignCourier(
+                    new AssignCourierRequest(parcels[i].getParcelId(), courier, 1L),
+                    DISPATCHER_SUB,
+                    DISPATCHER_ROLES
+            );
+            assertThat(res.active()).isTrue();
+        }
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(courier)).isEqualTo(5);
+
+        // 6th assignment must fail with CourierCapacityReachedException and create no partial record
+        assertThatThrownBy(() -> assignmentService.assignCourier(
+                new AssignCourierRequest(parcels[5].getParcelId(), courier, 1L),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        )).isInstanceOf(CourierCapacityReachedException.class)
+                .hasMessage("Courier capacity reached. Please select another available courier.");
+
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(courier)).isEqualTo(5);
+        assertThat(assignmentRepository.findByParcelIdAndActiveTrue(parcels[5].getParcelId())).isEmpty();
+        assertThat(parcelRepository.findById(parcels[5].getParcelId()).orElseThrow().getVersion()).isEqualTo(1L);
+
+        // Reassignment of an already-assigned parcel to this full-capacity courier must also fail
+        Parcel otherParcel = createParcel();
+        assignmentService.assignCourier(
+                new AssignCourierRequest(otherParcel.getParcelId(), "courier-other-" + UUID.randomUUID(), 1L),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        );
+        assertThatThrownBy(() -> assignmentService.reassignCourier(
+                new ReassignCourierRequest(otherParcel.getParcelId(), courier, 2L, null, "Reassign to full courier"),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        )).isInstanceOf(CourierCapacityReachedException.class);
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(courier)).isEqualTo(5);
+
+        // Close one assignment (5/5 -> 4/5), restoring eligibility for parcels[5]
+        assignmentService.closeAssignment(
+                new CloseAssignmentRequest(parcels[0].getParcelId(), 2L, null, "Free capacity"),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        );
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(courier)).isEqualTo(4);
+
+        AssignmentResponse sixthAssigned = assignmentService.assignCourier(
+                new AssignCourierRequest(parcels[5].getParcelId(), courier, 1L),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        );
+        assertThat(sixthAssigned.active()).isTrue();
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(courier)).isEqualTo(5);
+
+        // Terminal lifecycle transition also closes active assignment and reduces workload (5/5 -> 4/5)
+        statusTransitionService.updateStatus(
+                parcels[1].getParcelId(),
+                new UpdateStatusRequest(ParcelStatus.FAILED, 2L, "Sender cancelled", "CANCELLED_BY_SENDER", null),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        );
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(courier)).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("Scenario I (BUG-DIS-01): Pre-existing 6/5 over-capacity courier cannot receive more, but existing deliveries can complete")
+    void testExistingOverCapacityCourierBlockedWithoutModifyingExistingData() {
+        String overCapCourier = "courier-overcap-" + UUID.randomUUID();
+        Parcel[] existingParcels = new Parcel[6];
+        for (int i = 0; i < 6; i++) {
+            existingParcels[i] = createParcel();
+            assignmentRepository.saveAndFlush(new DeliveryAssignment(
+                    UUID.randomUUID(),
+                    existingParcels[i].getParcelId(),
+                    overCapCourier,
+                    DISPATCHER_SUB,
+                    java.time.Instant.now(),
+                    null,
+                    true
+            ));
+        }
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(overCapCourier)).isEqualTo(6);
+
+        Parcel newParcel = createParcel();
+        assertThatThrownBy(() -> assignmentService.assignCourier(
+                new AssignCourierRequest(newParcel.getParcelId(), overCapCourier, 1L),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        )).isInstanceOf(CourierCapacityReachedException.class);
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(overCapCourier)).isEqualTo(6);
+
+        // Complete/close 2 existing assignments: 6 -> 5 -> 4
+        assignmentService.closeActiveAssignmentForTerminalParcel(existingParcels[0].getParcelId(), java.time.Instant.now());
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(overCapCourier)).isEqualTo(5);
+
+        // Still at 5/5: blocked
+        assertThatThrownBy(() -> assignmentService.assignCourier(
+                new AssignCourierRequest(newParcel.getParcelId(), overCapCourier, 1L),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        )).isInstanceOf(CourierCapacityReachedException.class);
+
+        assignmentService.closeActiveAssignmentForTerminalParcel(existingParcels[1].getParcelId(), java.time.Instant.now());
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(overCapCourier)).isEqualTo(4);
+
+        // Now below capacity (4/5): assignment succeeds
+        AssignmentResponse assigned = assignmentService.assignCourier(
+                new AssignCourierRequest(newParcel.getParcelId(), overCapCourier, 1L),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        );
+        assertThat(assigned.active()).isTrue();
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(overCapCourier)).isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("Scenario J (BUG-DIS-01): Concurrent assignments at 4/5 cannot exceed capacity 5")
+    void testConcurrentAssignmentsCannotExceedCapacity() throws Exception {
+        String courier = "courier-race-" + UUID.randomUUID();
+        for (int i = 0; i < 4; i++) {
+            Parcel p = createParcel();
+            assignmentService.assignCourier(
+                    new AssignCourierRequest(p.getParcelId(), courier, 1L),
+                    DISPATCHER_SUB,
+                    DISPATCHER_ROLES
+            );
+        }
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(courier)).isEqualTo(4);
+
+        Parcel raceParcelA = createParcel();
+        Parcel raceParcelB = createParcel();
+        // Also test a concurrent reassignment onto the same courier at 4/5
+        Parcel raceParcelC = createParcel();
+        assignmentService.assignCourier(
+                new AssignCourierRequest(raceParcelC.getParcelId(), "courier-donor-" + UUID.randomUUID(), 1L),
+                DISPATCHER_SUB,
+                DISPATCHER_ROLES
+        );
+
+        int threads = 3;
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger successCount = new AtomicInteger(0);
+        AtomicInteger capacityRejectedCount = new AtomicInteger(0);
+
+        Future<?> f1 = executor.submit(() -> {
+            ready.countDown();
+            try {
+                start.await(5, TimeUnit.SECONDS);
+                assignmentService.assignCourier(
+                        new AssignCourierRequest(raceParcelA.getParcelId(), courier, 1L),
+                        "dispatcher-1",
+                        DISPATCHER_ROLES
+                );
+                successCount.incrementAndGet();
+            } catch (CourierCapacityReachedException e) {
+                capacityRejectedCount.incrementAndGet();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+
+        Future<?> f2 = executor.submit(() -> {
+            ready.countDown();
+            try {
+                start.await(5, TimeUnit.SECONDS);
+                assignmentService.assignCourier(
+                        new AssignCourierRequest(raceParcelB.getParcelId(), courier, 1L),
+                        "dispatcher-2",
+                        DISPATCHER_ROLES
+                );
+                successCount.incrementAndGet();
+            } catch (CourierCapacityReachedException e) {
+                capacityRejectedCount.incrementAndGet();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+
+        Future<?> f3 = executor.submit(() -> {
+            ready.countDown();
+            try {
+                start.await(5, TimeUnit.SECONDS);
+                assignmentService.reassignCourier(
+                        new ReassignCourierRequest(raceParcelC.getParcelId(), courier, 2L, null, "Concurrent reassign"),
+                        "dispatcher-3",
+                        DISPATCHER_ROLES
+                );
+                successCount.incrementAndGet();
+            } catch (CourierCapacityReachedException e) {
+                capacityRejectedCount.incrementAndGet();
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+
+        assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+        start.countDown();
+
+        f1.get(15, TimeUnit.SECONDS);
+        f2.get(15, TimeUnit.SECONDS);
+        f3.get(15, TimeUnit.SECONDS);
+        executor.shutdownNow();
+
+        assertThat(successCount.get()).isEqualTo(1);
+        assertThat(capacityRejectedCount.get()).isEqualTo(2);
+        assertThat(assignmentRepository.countByCourierSubAndActiveTrue(courier)).isEqualTo(5);
     }
 }
 
