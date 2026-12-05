@@ -1,25 +1,12 @@
 import type { ParcelStatusHistoryEntry } from '../api/dispatcherContracts'
 import { Badge } from '../../../components/ui/Badge'
+import { formatHistoryDate, reasonLabel } from './historyLabels'
 
 interface ParcelHistoryTimelineProps {
   history: ParcelStatusHistoryEntry[]
   isLoading?: boolean
   error?: string | null
   onRetry?: () => void
-}
-
-function formatTimelineDate(isoString: string): string {
-  if (!isoString) return 'Time not recorded'
-  const d = new Date(isoString)
-  if (Number.isNaN(d.getTime())) return isoString
-  return d.toLocaleString([], {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
 }
 
 function getStatusBadgeVariant(status: string): 'primary' | 'success' | 'danger' | 'neutral' {
@@ -130,29 +117,18 @@ export function ParcelHistoryTimeline({
                 </Badge>
               )}
               <span style={{ fontSize: '0.78rem', color: 'var(--color-muted)' }}>
-                {formatTimelineDate(entry.occurredAt)}
-              </span>
-              <span
-                style={{
-                  fontSize: '0.75rem',
-                  padding: '1px 6px',
-                  borderRadius: '4px',
-                  background: 'rgba(0,0,0,0.05)',
-                  fontFamily: 'monospace',
-                }}
-              >
-                v{entry.resultingVersion}
+                {formatHistoryDate(entry.occurredAt)}
               </span>
             </div>
             {(entry.reason || entry.note) && (
               <div style={{ marginTop: '4px', fontSize: '0.82rem', color: '#374151' }}>
-                {entry.reason && <span><strong>Reason:</strong> {entry.reason} </span>}
+                {entry.reason && <span><strong>Reason:</strong> {reasonLabel(entry.reason)} </span>}
                 {entry.note && <span className="muted">({entry.note})</span>}
               </div>
             )}
             {entry.proofId && (
-              <div style={{ marginTop: '2px', fontSize: '0.75rem', color: 'var(--color-muted)', fontFamily: 'monospace' }}>
-                Proof ID: {entry.proofId}
+              <div style={{ marginTop: '2px', fontSize: '0.78rem', color: 'var(--color-muted)' }}>
+                Proof of delivery recorded
               </div>
             )}
           </div>

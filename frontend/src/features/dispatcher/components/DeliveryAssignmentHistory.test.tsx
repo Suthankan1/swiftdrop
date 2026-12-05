@@ -105,6 +105,24 @@ describe('DeliveryAssignmentHistory Component', () => {
     } as unknown as ReturnType<typeof authContext.useAuth>)
 
     fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/graphql')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              data: {
+                dispatcherDashboard: {
+                  unassignedParcels: [],
+                  availableCouriers: [
+                    { courierSub: 'courier-john', fullName: 'CR-JOHN', activeAssignmentsCount: 1, maxCapacity: 5, eligible: true },
+                  ],
+                  pageInfo: { currentPage: 0, pageSize: 50, totalElements: 0, totalPages: 0, hasNext: false },
+                },
+              },
+            }),
+            { status: 200 }
+          )
+        )
+      }
       if (url.includes('/api/v1/parcels?')) {
         return Promise.resolve(
           new Response(
@@ -161,9 +179,23 @@ describe('DeliveryAssignmentHistory Component', () => {
     renderComponent()
     expect(await screen.findByText('SWD-20261124-AAA')).toBeInTheDocument()
     expect(screen.getByText('SWD-20261124-BBB')).toBeInTheDocument()
-    expect(screen.getByText('ID: parcel-111')).toBeInTheDocument()
-    expect(screen.getByText('courier-john')).toBeInTheDocument()
+    expect(screen.queryByText(/parcel-111/)).not.toBeInTheDocument()
+    expect(await screen.findByText('CR-JOHN')).toBeInTheDocument()
+    expect(screen.queryByText('courier-john')).not.toBeInTheDocument()
     expect(screen.getByText('Unassigned')).toBeInTheDocument()
+  })
+
+  it('falls back to a short courier reference when courier names cannot be loaded', async () => {
+    const original = fetchMock.getMockImplementation() as (url: string) => Promise<Response>
+    fetchMock.mockImplementation((url: string) =>
+      url.includes('/graphql')
+        ? Promise.resolve(new Response(JSON.stringify({}), { status: 500 }))
+        : original(url)
+    )
+    renderComponent()
+    expect(await screen.findByText('SWD-20261124-AAA')).toBeInTheDocument()
+    expect(await screen.findByText('Courier …john')).toBeInTheDocument()
+    expect(screen.queryByText('courier-john')).not.toBeInTheDocument()
   })
 
   it('filters by tracking number', async () => {
@@ -195,7 +227,7 @@ describe('DeliveryAssignmentHistory Component', () => {
     renderComponent()
     expect(await screen.findByText('SWD-20261124-AAA')).toBeInTheDocument()
 
-    const courierInput = screen.getByLabelText('Courier Sub')
+    const courierInput = screen.getByLabelText('Courier')
     await user.type(courierInput, 'john')
 
     expect(screen.getByText('SWD-20261124-AAA')).toBeInTheDocument()
@@ -240,6 +272,10 @@ describe('DeliveryAssignmentHistory Component', () => {
       await screen.findByText('Courier Assignment Audit Timeline (Chronological)')
     ).toBeInTheDocument()
     expect(screen.getByText('Initial assignment')).toBeInTheDocument()
+    // Actor is the signed-in dispatcher, so it reads "You" rather than a raw ID; raw IDs sit under Technical details.
+    expect(screen.getByText('You')).toBeInTheDocument()
+    expect(screen.getByText('Assignment ID: asg-1')).not.toBeVisible()
+    expect(screen.queryByText('Actor:')).not.toBeInTheDocument()
 
     // Switch to status history: assignment closes, status history opens
     const statusBtn = screen.getByRole('button', {
