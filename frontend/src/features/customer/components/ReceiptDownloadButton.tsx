@@ -36,7 +36,7 @@ export function ReceiptDownloadButton({
         title="Delivery receipts are not issued for failed deliveries."
         aria-label="Receipt unavailable for failed delivery"
       >
-        Receipt Unavailable
+        No receipt for a failed delivery
       </span>
     )
   }
@@ -48,7 +48,7 @@ export function ReceiptDownloadButton({
         title="Official delivery receipt becomes available once the parcel is delivered."
         aria-label="Receipt not yet eligible; available upon delivery"
       >
-        Not Yet Eligible
+        Available after delivery
       </span>
     )
   }
@@ -77,7 +77,7 @@ export function ReceiptDownloadButton({
         </svg>
       }
     >
-      {buttonText || 'Download Receipt'}
+      {buttonText || 'Download PDF receipt'}
     </Button>
   )
 }

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { type AuthContextValue } from '../../../auth/context'
@@ -70,13 +70,13 @@ describe('CustomerPage component', () => {
 
     // Header & Eyebrow
     expect(screen.getByText('Customer space')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: /a little space for/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: /my deliveries/i })).toBeInTheDocument()
 
     // Navigation
-    expect(screen.getByRole('navigation', { name: /customer space sections/i })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /account profile/i })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /request quote & book/i })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /deliveries & tracking/i })).toBeInTheDocument()
+    const sections = within(screen.getByRole('navigation', { name: /customer space sections/i }))
+    expect(sections.getByRole('link', { name: 'Overview' })).toHaveAttribute('href', '/customer')
+    expect(sections.getByRole('link', { name: 'Send a parcel' })).toHaveAttribute('href', '/customer/quote')
+    expect(sections.getByRole('link', { name: 'Delivery history' })).toHaveAttribute('href', '/customer/history')
 
     // Dashboard Cards
     expect(await screen.findByRole('heading', { name: /your deliveries summary/i })).toBeInTheDocument()
@@ -92,9 +92,9 @@ describe('CustomerPage component', () => {
     expect(screen.getByText('sinthuha@example.com')).toBeInTheDocument()
 
     // Aside notes & CTAs
-    expect(screen.getByRole('heading', { name: /built around you/i })).toBeInTheDocument()
-    expect(screen.getAllByRole('link', { name: /request a quote & book/i }).length).toBeGreaterThan(0)
-    expect(screen.getAllByRole('link', { name: /view delivery history/i }).length).toBeGreaterThan(0)
+    expect(screen.getByRole('heading', { name: /business shipping/i })).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /send a parcel/i }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('link', { name: /my deliveries/i }).length).toBeGreaterThan(0)
   })
 
   it('renders forbidden state when user lacks CUSTOMER role', async () => {

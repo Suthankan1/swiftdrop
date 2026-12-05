@@ -8,6 +8,7 @@ interface CustomerHistoryTableProps {
   currentPage: number
   totalPages: number
   totalElements: number
+  filtered?: boolean
   pageSize: number
   hasNext: boolean
   hasPrevious: boolean
@@ -25,6 +26,7 @@ export function CustomerHistoryTable({
   currentPage,
   totalPages,
   totalElements,
+  filtered = false,
   hasNext,
   hasPrevious,
   onPageChange,
@@ -35,8 +37,9 @@ export function CustomerHistoryTable({
   emptyTitle = 'No delivery history yet',
   emptyDescription = 'Your booked deliveries, live journey milestones, and official PDF receipts will be recorded here.',
 }: CustomerHistoryTableProps) {
-  if (deliveries.length === 0) {
-    return (
+  return (
+    <div className="history-table-container">
+      {deliveries.length === 0 ? (
       <div className="card empty-history-card" aria-label="No delivery history">
         <div className="empty-icon-wrap" aria-hidden="true">
           <svg width="40" height="40" viewBox="0 0 24 24" fill="none">
@@ -47,13 +50,9 @@ export function CustomerHistoryTable({
         <p className="muted">
           {emptyDescription}
         </p>
-        <a className="button button-primary button-sm" href="/customer/quote">Book your first delivery</a>
+        {totalElements === 0 && <a className="button button-primary button-sm" href="/customer/quote">Book your first delivery</a>}
       </div>
-    )
-  }
-
-  return (
-    <div className="history-table-container">
+      ) : (
       <div className="table-responsive-wrapper">
         <table className="delivery-log-table" aria-label="Customer Delivery History">
           <thead>
@@ -123,10 +122,11 @@ export function CustomerHistoryTable({
         </table>
       </div>
 
-      {/* Pagination Controls */}
+      )}
+      {(totalPages > 1 || deliveries.length > 0) && (
       <nav className="history-pagination" aria-label="Delivery history pagination">
         <span className="pagination-info">
-          Page <strong>{currentPage + 1}</strong> of <strong>{Math.max(1, totalPages)}</strong> ({totalElements} total deliveries)
+          Page <strong>{currentPage + 1}</strong> of <strong>{Math.max(1, totalPages)}</strong> ({filtered ? `${deliveries.length} matches on this page` : `${totalElements} total deliveries`})
         </span>
         <div className="pagination-buttons">
           <Button
@@ -150,7 +150,7 @@ export function CustomerHistoryTable({
             Next &rarr;
           </Button>
         </div>
-      </nav>
+      </nav>)}
     </div>
   )
 }
