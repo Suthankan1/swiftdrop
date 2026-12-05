@@ -150,6 +150,7 @@ export function isParcelDetailResponse(value: unknown): value is ParcelDetailRes
 function isCustomerDeliverySummary(value: unknown): value is CustomerDeliverySummary {
   return (
     isRecord(value) &&
+    (value.merchantId == null || typeof value.merchantId === 'string') &&
     typeof value.parcelId === 'string' &&
     typeof value.trackingNumber === 'string' &&
     isParcelStatus(value.currentStatus) &&

@@ -84,6 +84,7 @@ export interface ParcelDetailResponse {
  * Conforms to GraphQL CustomerParcelSummary and REST parcel projection.
  */
 export interface CustomerDeliverySummary {
+  merchantId?: string | null
   parcelId: string
   trackingNumber: string
   currentStatus: ParcelStatus

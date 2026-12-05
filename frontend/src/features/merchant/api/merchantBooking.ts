@@ -32,19 +32,26 @@ export const MERCHANT_ORDER_CSV_SAMPLE =
 const PHONE = /^\+?[0-9\s\-()]{7,25}$/
 
 /** Checks one order against the same limits the services enforce; returns a message or null. */
-export function merchantOrderProblem(order: MerchantOrderInput): string | null {
-  if (!order.pickupZone.trim() || !order.dropoffZone.trim()) return 'Pickup and drop-off zones are required.'
-  if (!Number.isFinite(order.weightKg) || order.weightKg < 0.01 || order.weightKg > 30) return 'Weight must be between 0.01 and 30 kg.'
-  for (const [name, value] of [['Length', order.lengthCm], ['Width', order.widthCm], ['Height', order.heightCm]] as const) {
-    if (!Number.isInteger(value) || value < 1 || value > 300) return `${name} must be a whole number of centimetres between 1 and 300.`
+export function merchantOrderIssue(order: MerchantOrderInput): { field: keyof MerchantOrderInput; message: string } | null {
+  if (!order.pickupZone.trim()) return { field: 'pickupZone', message: 'Choose a pickup area.' }
+  if (!order.dropoffZone.trim()) return { field: 'dropoffZone', message: 'Choose a delivery area.' }
+  if (!Number.isFinite(order.weightKg) || order.weightKg < 0.01 || order.weightKg > 30) return { field: 'weightKg', message: 'Weight must be between 0.01 and 30 kg.' }
+  if (Number(order.weightKg.toFixed(2)) !== order.weightKg) return { field: 'weightKg', message: 'Enter weight with up to two decimal places.' }
+  for (const [field, name] of [['lengthCm', 'Length'], ['widthCm', 'Width'], ['heightCm', 'Height']] as const) {
+    const value = order[field]
+    if (!Number.isInteger(value) || value < 1 || value > 150) return { field, message: `${name} must be a whole number of centimetres between 1 and 150.` }
   }
-  if (!order.pickupAddress.trim() || order.pickupAddress.length > 2000) return 'Pickup address is required (max 2000 characters).'
-  if (!order.dropoffAddress.trim() || order.dropoffAddress.length > 2000) return 'Drop-off address is required (max 2000 characters).'
-  if (!order.recipientName.trim() || order.recipientName.length > 255) return 'Recipient name is required (max 255 characters).'
-  if (!PHONE.test(order.recipientPhone.trim()) || order.recipientPhone.replace(/\D/g, '').length < 7) return 'Recipient phone must be a valid phone number.'
-  if (!order.merchantReference.trim() || order.merchantReference.length > 255) return 'Order reference is required (max 255 characters).'
-  if ((order.deliveryNotes ?? '').length > 2000) return 'Delivery notes cannot exceed 2000 characters.'
+  if (!order.pickupAddress.trim() || order.pickupAddress.length > 2000) return { field: 'pickupAddress', message: 'Pickup address is required (max 2000 characters).' }
+  if (!order.dropoffAddress.trim() || order.dropoffAddress.length > 2000) return { field: 'dropoffAddress', message: 'Drop-off address is required (max 2000 characters).' }
+  if (!order.recipientName.trim() || order.recipientName.length > 255) return { field: 'recipientName', message: 'Recipient name is required (max 255 characters).' }
+  if (!PHONE.test(order.recipientPhone.trim()) || order.recipientPhone.replace(/\D/g, '').length < 7) return { field: 'recipientPhone', message: 'Recipient phone must be a valid phone number.' }
+  if (!order.merchantReference.trim() || order.merchantReference.length > 255) return { field: 'merchantReference', message: 'Order reference is required (max 255 characters).' }
+  if ((order.deliveryNotes ?? '').length > 2000) return { field: 'deliveryNotes', message: 'Delivery notes cannot exceed 2000 characters.' }
   return null
+}
+
+export function merchantOrderProblem(order: MerchantOrderInput): string | null {
+  return merchantOrderIssue(order)?.message ?? null
 }
 
 /** RFC 4180 CSV parsing: quoted fields, escaped quotes, commas and line breaks inside quotes. */
@@ -151,6 +158,7 @@ export async function bookMerchantOrder(
     }, signal)
     attempt.quoteId = quote.quoteId
   }
+  signal?.throwIfAborted()
   return apis.delivery.bookParcel({
     quoteId: attempt.quoteId,
     pickupAddress: order.pickupAddress.trim(),

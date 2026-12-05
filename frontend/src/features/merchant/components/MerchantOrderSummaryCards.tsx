@@ -16,7 +16,7 @@ export function MerchantOrderSummaryCards({
   onSelectFilter,
 }: MerchantOrderSummaryCardsProps) {
   const filters = [
-    { value: 'ALL', label: 'All', count: totalOrdersCount },
+    { value: 'ALL', label: 'Total business orders', count: totalOrdersCount },
     { value: 'ACTIVE', label: 'In progress', count: activeOrdersCount },
     { value: 'DELIVERED', label: 'Delivered', count: deliveredOrdersCount },
     { value: 'FAILED', label: 'Failed', count: failedOrdersCount },

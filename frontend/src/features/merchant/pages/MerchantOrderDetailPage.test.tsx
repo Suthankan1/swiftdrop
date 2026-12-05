@@ -146,7 +146,7 @@ describe('MerchantOrderDetailPage', () => {
   it('redirects unauthenticated visitor to login page', () => {
     renderOrderDetail(anonymousAuth)
     expect(screen.getByRole('heading', { name: 'Opening sign-in' })).toBeInTheDocument()
-    expect(screen.queryByText(/commercial order details/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/order details/i)).not.toBeInTheDocument()
   })
 
   it('renders authorized order details and transition history truthfully', async () => {
@@ -172,7 +172,7 @@ describe('MerchantOrderDetailPage', () => {
     renderOrderDetail(auth)
 
     // Page Heading & Navigation
-    expect(screen.getByRole('heading', { name: /commercial order details/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /order details/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /back to orders dashboard/i })).toBeInTheDocument()
 
     // Tracking Number & Badges
@@ -184,16 +184,17 @@ describe('MerchantOrderDetailPage', () => {
     expect(screen.getByText(/read-only merchant view/i)).toBeInTheDocument()
 
     // Specifications
-    expect(screen.getByText('parcel-alpha-1111-2222')).toBeInTheDocument()
+    expect(screen.getByText('Parcel ID: parcel-alpha-1111-2222')).toBeInTheDocument()
     expect(screen.getByText('2.75 kg')).toBeInTheDocument()
     expect(screen.getByText('STANDARD')).toBeInTheDocument()
     expect(screen.getByText('LKR 4,500.00')).toBeInTheDocument()
-    expect(screen.getByText('RATE-2026-V1')).toBeInTheDocument()
+    expect(screen.getByText('Rate version: RATE-2026-V1')).toBeInTheDocument()
 
     // Routing & Courier Assignment
     expect(screen.getByText('42 Commercial St, Colombo 03')).toBeInTheDocument()
     expect(screen.getByText('88 Temple Rd, Kandy')).toBeInTheDocument()
-    expect(screen.getByText('courier-charlie-sub')).toBeInTheDocument()
+    expect(screen.getByText('Courier assigned')).toBeInTheDocument()
+    expect(screen.getByText('Courier ID: courier-charlie-sub')).toBeInTheDocument()
 
     // Transition History
     expect(await screen.findByText(/departed central sorting hub/i)).toBeInTheDocument()

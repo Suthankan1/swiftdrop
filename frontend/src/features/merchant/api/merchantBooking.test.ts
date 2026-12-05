@@ -3,6 +3,7 @@ import { csvField } from '../components/merchantUiUtils'
 import {
   bookMerchantOrder,
   MERCHANT_ORDER_CSV_SAMPLE,
+  merchantOrderIssue,
   newBookingAttempt,
   parseCsv,
   parseMerchantOrdersCsv,
@@ -23,6 +24,18 @@ describe('merchant order CSV', () => {
     ])
   })
 
+  it.each([1, 150, 151, 30.5])('uses the same centimetre limits for manual and CSV orders at %s', length => {
+    const csv = MERCHANT_ORDER_CSV_SAMPLE.replace(',20,15,10,', `,${length},15,10,`)
+    const row = parseMerchantOrdersCsv(csv).rows[0]!
+    expect(row.order.lengthCm).toBe(length)
+    if (Number.isInteger(length) && length <= 150) {
+      expect(row.error).toBeNull()
+      expect(merchantOrderIssue(row.order)).toBeNull()
+    } else {
+      expect(merchantOrderIssue(row.order)).toEqual({ field: 'lengthCm', message: row.error })
+      expect(row.error).toMatch(/between 1 and 150/)
+    }
+  })
   it('accepts the downloadable template and validates every row', () => {
     const { rows, error } = parseMerchantOrdersCsv(MERCHANT_ORDER_CSV_SAMPLE)
     expect(error).toBeNull()
