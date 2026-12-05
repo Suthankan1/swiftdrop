@@ -2,6 +2,7 @@ package com.swiftdrop.deliveryservice.assignment.controller;
 
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentAccessDeniedException;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentConflictException;
+import com.swiftdrop.deliveryservice.assignment.exception.CourierCapacityReachedException;
 import com.swiftdrop.deliveryservice.assignment.exception.IneligibleCourierException;
 import com.swiftdrop.deliveryservice.assignment.exception.InvalidParcelStateException;
 import com.swiftdrop.deliveryservice.core.ParcelNotFoundException;
@@ -43,6 +44,17 @@ public class AssignmentProblemHandler {
         problem.setInstance(URI.create(request.getRequestURI()));
         problem.setProperty("timestamp", Instant.now().toString());
         problem.setProperty("code", "ASSIGNMENT_FORBIDDEN");
+        return problem;
+    }
+
+    @ExceptionHandler(CourierCapacityReachedException.class)
+    ProblemDetail handleCourierCapacityReached(CourierCapacityReachedException e, HttpServletRequest request) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+        problem.setTitle("Courier Capacity Reached");
+        problem.setType(URI.create("https://swiftdrop.com/errors/COURIER_CAPACITY_REACHED"));
+        problem.setInstance(URI.create(request.getRequestURI()));
+        problem.setProperty("timestamp", Instant.now().toString());
+        problem.setProperty("code", "COURIER_CAPACITY_REACHED");
         return problem;
     }
 

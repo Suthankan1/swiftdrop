@@ -270,7 +270,7 @@ paths:
               schema:
                 $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
         '409':
-          description: Concurrency conflict (parcel version mismatch or already assigned)
+          description: Concurrency conflict (parcel version mismatch, already assigned, or courier capacity reached)
           content:
             application/problem+json:
               schema:
@@ -378,7 +378,7 @@ paths:
               schema:
                 $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
         '409':
-          description: Concurrency conflict (parcel version mismatch, active assignment mismatch, or competing operation)
+          description: Concurrency conflict (parcel version mismatch, active assignment mismatch, competing operation, or replacement courier capacity reached)
           content:
             application/problem+json:
               schema:

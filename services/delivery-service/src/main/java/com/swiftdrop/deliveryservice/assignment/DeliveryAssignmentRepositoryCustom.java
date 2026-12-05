@@ -22,4 +22,10 @@ public interface DeliveryAssignmentRepositoryCustom {
             Instant completedSince,
             Instant completedUntil,
             Pageable pageable);
+
+    /**
+     * Acquires a transaction-scoped PostgreSQL advisory lock for the target courier
+     * so concurrent assignment/reassignment capacity checks serialize per courier.
+     */
+    void lockCourierForAssignment(String courierSub);
 }

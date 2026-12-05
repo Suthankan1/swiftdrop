@@ -11,10 +11,12 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
 import jakarta.persistence.criteria.Subquery;
+import org.hibernate.Session;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 
+import java.sql.PreparedStatement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -174,5 +176,20 @@ public class DeliveryAssignmentRepositoryImpl implements DeliveryAssignmentRepos
                 .replace("\\", "\\\\")
                 .replace("%", "\\%")
                 .replace("_", "\\_");
+    }
+
+    @Override
+    public void lockCourierForAssignment(String courierSub) {
+        if (courierSub == null || courierSub.isBlank()) {
+            throw new IllegalArgumentException("courierSub cannot be blank");
+        }
+        String lockKey = "courier-assignment:" + courierSub.trim();
+        entityManager.unwrap(Session.class).doWork(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+                statement.setString(1, lockKey);
+                statement.execute();
+            }
+        });
     }
 }

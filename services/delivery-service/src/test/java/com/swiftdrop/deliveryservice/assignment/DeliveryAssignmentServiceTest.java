@@ -7,6 +7,7 @@ import com.swiftdrop.deliveryservice.assignment.dto.CloseAssignmentRequest;
 import com.swiftdrop.deliveryservice.assignment.dto.ReassignCourierRequest;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentAccessDeniedException;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentConflictException;
+import com.swiftdrop.deliveryservice.assignment.exception.CourierCapacityReachedException;
 import com.swiftdrop.deliveryservice.assignment.exception.IneligibleCourierException;
 import com.swiftdrop.deliveryservice.assignment.exception.InvalidParcelStateException;
 import com.swiftdrop.deliveryservice.core.Parcel;
@@ -744,5 +745,151 @@ class DeliveryAssignmentServiceTest {
                 org.mockito.ArgumentMatchers.eq("courier-1"), org.mockito.ArgumentMatchers.eq(since), org.mockito.ArgumentMatchers.any());
         org.mockito.Mockito.verify(repo, org.mockito.Mockito.never()).findByCourierSubAndActiveTrueOrderByAssignedAtDesc(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    // --- Courier Capacity Enforcement Tests (BUG-DIS-01) ---
+
+    @Test
+    @DisplayName("21. Assign succeeds at 4/5 active workload (allows final slot)")
+    void testAssignAtFourOfFiveSucceeds() {
+        Parcel parcel = createParcel(ParcelStatus.CREATED, 1L);
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+        when(assignmentRepository.existsByParcelIdAndActiveTrue(parcelId)).thenReturn(false);
+        when(courierEligibilityClient.checkEligibility(courierSub))
+                .thenReturn(new CourierEligibilityResult(courierSub, true, true, "ELIGIBLE"));
+        when(assignmentRepository.countByCourierSubAndActiveTrue(courierSub)).thenReturn(4);
+        when(parcelRepository.saveAndFlush(any(Parcel.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AssignmentResponse response = service.assignCourier(
+                new AssignCourierRequest(parcelId, " " + courierSub + " ", 1L),
+                dispatcherSub,
+                List.of("ROLE_DISPATCHER")
+        );
+
+        assertThat(response.courierSub()).isEqualTo(courierSub);
+        assertThat(response.active()).isTrue();
+        verify(assignmentRepository).lockCourierForAssignment(courierSub);
+        verify(assignmentRepository).countByCourierSubAndActiveTrue(courierSub);
+        verify(assignmentRepository).save(any(DeliveryAssignment.class));
+    }
+
+    @Test
+    @DisplayName("22. Assign rejected at 5/5 active workload with CourierCapacityReachedException")
+    void testAssignAtFiveOfFiveRejected() {
+        Parcel parcel = createParcel(ParcelStatus.CREATED, 1L);
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+        when(assignmentRepository.existsByParcelIdAndActiveTrue(parcelId)).thenReturn(false);
+        when(courierEligibilityClient.checkEligibility(courierSub))
+                .thenReturn(new CourierEligibilityResult(courierSub, true, true, "ELIGIBLE"));
+        when(assignmentRepository.countByCourierSubAndActiveTrue(courierSub)).thenReturn(5);
+
+        assertThatThrownBy(() -> service.assignCourier(
+                new AssignCourierRequest(parcelId, courierSub, 1L),
+                dispatcherSub,
+                List.of("ROLE_DISPATCHER")
+        )).isInstanceOf(CourierCapacityReachedException.class)
+                .isInstanceOf(AssignmentConflictException.class)
+                .hasMessage("Courier capacity reached. Please select another available courier.");
+
+        verify(assignmentRepository).lockCourierForAssignment(courierSub);
+        verify(parcelRepository, never()).saveAndFlush(any());
+        verify(assignmentRepository, never()).save(any());
+        verifyNoInteractions(assignmentAuditRepository);
+    }
+
+    @Test
+    @DisplayName("23. Assign rejected at 6/5 (over capacity) without altering existing assignments")
+    void testAssignAtSixOfFiveRejected() {
+        Parcel parcel = createParcel(ParcelStatus.CREATED, 1L);
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+        when(assignmentRepository.existsByParcelIdAndActiveTrue(parcelId)).thenReturn(false);
+        when(courierEligibilityClient.checkEligibility(courierSub))
+                .thenReturn(new CourierEligibilityResult(courierSub, true, true, "ELIGIBLE"));
+        when(assignmentRepository.countByCourierSubAndActiveTrue(courierSub)).thenReturn(6);
+
+        assertThatThrownBy(() -> service.assignCourier(
+                new AssignCourierRequest(parcelId, courierSub, 1L),
+                dispatcherSub,
+                List.of("ROLE_DISPATCHER")
+        )).isInstanceOf(CourierCapacityReachedException.class)
+                .hasMessage("Courier capacity reached. Please select another available courier.");
+
+        verify(assignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("24. Reassignment to replacement courier at 5/5 capacity is rejected without deactivating current assignment")
+    void testReassignToFullCapacityCourierRejected() {
+        UUID currentAssignmentId = UUID.randomUUID();
+        DeliveryAssignment currentAssignment = new DeliveryAssignment(
+                currentAssignmentId, parcelId, courierSub, dispatcherSub, Instant.now().minusSeconds(100), null, true
+        );
+        Parcel parcel = createParcel(ParcelStatus.CREATED, 2L);
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+        when(assignmentRepository.findByParcelIdAndActiveTrue(parcelId)).thenReturn(Optional.of(currentAssignment));
+        when(courierEligibilityClient.checkEligibility(replacementCourierSub))
+                .thenReturn(new CourierEligibilityResult(replacementCourierSub, true, true, "ELIGIBLE"));
+        when(assignmentRepository.countByCourierSubAndActiveTrue(replacementCourierSub)).thenReturn(5);
+
+        assertThatThrownBy(() -> service.reassignCourier(
+                new ReassignCourierRequest(parcelId, replacementCourierSub, 2L, currentAssignmentId, "VEHICLE_BREAKDOWN"),
+                dispatcherSub,
+                List.of("ROLE_DISPATCHER")
+        )).isInstanceOf(CourierCapacityReachedException.class)
+                .hasMessage("Courier capacity reached. Please select another available courier.");
+
+        assertThat(currentAssignment.isActive()).isTrue();
+        assertThat(currentAssignment.getEndedAt()).isNull();
+        verify(assignmentRepository, never()).saveAndFlush(any());
+        verify(parcelRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(assignmentAuditRepository);
+    }
+
+    @Test
+    @DisplayName("25. Reassignment to replacement courier at 4/5 capacity succeeds")
+    void testReassignToFourOfFiveCourierSucceeds() {
+        UUID currentAssignmentId = UUID.randomUUID();
+        DeliveryAssignment currentAssignment = new DeliveryAssignment(
+                currentAssignmentId, parcelId, courierSub, dispatcherSub, Instant.now().minusSeconds(100), null, true
+        );
+        Parcel parcel = createParcel(ParcelStatus.CREATED, 2L);
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+        when(assignmentRepository.findByParcelIdAndActiveTrue(parcelId)).thenReturn(Optional.of(currentAssignment));
+        when(courierEligibilityClient.checkEligibility(replacementCourierSub))
+                .thenReturn(new CourierEligibilityResult(replacementCourierSub, true, true, "ELIGIBLE"));
+        when(assignmentRepository.countByCourierSubAndActiveTrue(replacementCourierSub)).thenReturn(4);
+        when(parcelRepository.saveAndFlush(any(Parcel.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AssignmentResponse response = service.reassignCourier(
+                new ReassignCourierRequest(parcelId, replacementCourierSub, 2L, currentAssignmentId, "VEHICLE_BREAKDOWN"),
+                dispatcherSub,
+                List.of("ROLE_DISPATCHER")
+        );
+
+        assertThat(response.courierSub()).isEqualTo(replacementCourierSub);
+        verify(assignmentRepository).lockCourierForAssignment(replacementCourierSub);
+    }
+
+    @Test
+    @DisplayName("26. Custom configured courier max capacity is enforced and invalid values rejected")
+    void testCustomConfiguredMaxCapacity() {
+        assertThatThrownBy(() -> new DeliveryAssignmentService(
+                assignmentRepository, parcelRepository, courierEligibilityClient, assignmentAuditRepository, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        DeliveryAssignmentService customService = new DeliveryAssignmentService(
+                assignmentRepository, parcelRepository, courierEligibilityClient, assignmentAuditRepository, 2);
+        Parcel parcel = createParcel(ParcelStatus.CREATED, 1L);
+        when(parcelRepository.findById(parcelId)).thenReturn(Optional.of(parcel));
+        when(assignmentRepository.existsByParcelIdAndActiveTrue(parcelId)).thenReturn(false);
+        when(courierEligibilityClient.checkEligibility(courierSub))
+                .thenReturn(new CourierEligibilityResult(courierSub, true, true, "ELIGIBLE"));
+        when(assignmentRepository.countByCourierSubAndActiveTrue(courierSub)).thenReturn(2);
+
+        assertThatThrownBy(() -> customService.assignCourier(
+                new AssignCourierRequest(parcelId, courierSub, 1L),
+                dispatcherSub,
+                List.of("ROLE_DISPATCHER")
+        )).isInstanceOf(CourierCapacityReachedException.class);
     }
 }
