@@ -428,7 +428,7 @@ describe('first staff assignment from a user row', () => {
     setup({ api })
     expect(await screen.findByRole('link', { name: 'Staff details' })).toHaveAttribute('href', detailPath)
     expect(screen.queryByRole('button', { name: 'Assign staff role' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Assignment audit' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Role history' }))
     expect(screen.queryByRole('combobox', { name: 'Staff role' })).toBeNull()
   })
 })

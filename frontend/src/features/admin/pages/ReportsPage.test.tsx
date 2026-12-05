@@ -97,7 +97,7 @@ describe('report route security', () => {
   it('offers report entries only from the matching role workspace', () => {
     stub(ok)
     const { unmount } = render(entry(authenticated(['ADMIN']), '/admin'))
-    expect(screen.getByRole('link', { name: /view daily outcomes and admin reports/i })).toHaveAttribute('href', '/admin/reports')
+    expect(screen.getByRole('link', { name: /view reports/i })).toHaveAttribute('href', '/admin/reports')
     unmount()
     render(entry(authenticated(['DISPATCHER']), '/dispatcher'))
     expect(screen.getByRole('link', { name: /view daily outcomes for your zones/i })).toHaveAttribute('href', '/dispatcher/reports')
@@ -118,7 +118,7 @@ describe('admin daily outcomes and report screens', () => {
     render(entry(authenticated(['ADMIN']), '/admin/reports'))
     await screen.findByRole('group', { name: /delivery outcome metrics/i })
     expect(within(metric('Total parcels')).getByText('40')).toBeInTheDocument()
-    expect(within(metric('Delivered')).getByText('18')).toBeInTheDocument()
+    expect(within(metric('Delivered during period')).getByText('18')).toBeInTheDocument()
     expect(within(metric('Failed')).getByText('2')).toBeInTheDocument()
     expect(within(metric('Success rate')).getByText('90.0%')).toBeInTheDocument()
     expect(within(metric('Success rate')).getByText('Delivered ÷ 20 terminal outcomes')).toBeInTheDocument()
@@ -152,7 +152,7 @@ describe('admin daily outcomes and report screens', () => {
     expect(within(table).getByText(/28 Oct 2026, 00:15/)).toBeInTheDocument()
     expect(screen.getByText('Showing 2 of 3 pending applications. Contact details and credentials are not part of this summary.')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent(/owner@synthetic\.invalid|\+94000000000|6f1c2b8e/)
-    expect(screen.getByRole('link', { name: 'Open merchant review' })).toHaveAttribute('href', '/admin/merchants')
+    expect(screen.getByRole('link', { name: 'Review pending merchants' })).toHaveAttribute('href', '/admin/merchants')
   })
 
   it('shows an empty state for zero deliveries and an empty review queue, not missing data', async () => {

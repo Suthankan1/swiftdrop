@@ -461,7 +461,7 @@ describe('Merchant review Accounts wiring, filters, audit and reasons', () => {
     setup(api)
     const user = await openDetail()
     expect(screen.getByRole('table')).toHaveAccessibleName(/Awaiting review · Page 1/)
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Show' }), 'APPROVED')
+    await user.click(screen.getByRole('button', { name: /^Approved$/i }))
     expect(screen.queryByRole('heading', { name: 'Merchant details' })).not.toBeInTheDocument()
     await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(0, 20, expect.any(AbortSignal), 'APPROVED'))
     expect(await screen.findByRole('table')).toHaveAccessibleName(/Approved · Page 1/)

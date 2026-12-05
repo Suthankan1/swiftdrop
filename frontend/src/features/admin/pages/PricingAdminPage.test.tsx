@@ -78,6 +78,21 @@ describe('Pricing access and session isolation', () => {
     } finally { vi.unstubAllGlobals() }
   })
 })
+describe('Pricing entry guidance', () => {
+  it('sets UTC dates and clears an optional end date without writing a draft', async () => {
+    const { user, api } = setup()
+    await loaded()
+    await user.click(screen.getByRole('button', { name: 'Create draft' }))
+    await user.click(screen.getByRole('button', { name: 'Now (UTC)' }))
+    expect((screen.getByLabelText('Effective from (UTC)') as HTMLInputElement).value).toMatch(/Z$/)
+    await user.click(screen.getByRole('button', { name: 'Today 00:00 UTC' }))
+    expect(screen.getByLabelText('Effective from (UTC)')).toHaveValue(new Date().toISOString().slice(0, 10) + 'T00:00:00Z')
+    await user.type(screen.getByLabelText('Effective to (UTC) (optional)'), '2030-01-01T00:00:00Z')
+    await user.click(screen.getByRole('button', { name: 'Open-ended' }))
+    expect(screen.getByLabelText('Effective to (UTC) (optional)')).toHaveValue('')
+    expect(api.command).not.toHaveBeenCalled()
+  })
+})
 describe('Zone management', () => {
   it('renders real bounded records, status, metadata and revision', async () => {
     const { api } = setup(); await loaded()
