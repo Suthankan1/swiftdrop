@@ -88,6 +88,7 @@ public class SecurityConfig {
 
                         // Dispatcher operations (courier assignment)
                         .pathMatchers(HttpMethod.POST, "/api/v1/assignments").hasAnyRole("DISPATCHER", "ADMIN")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/assignments/workload").hasAnyRole("DISPATCHER", "ADMIN")
 
                         // Courier operations (status patch, proof upload)
                         .pathMatchers(HttpMethod.PATCH, "/api/v1/parcels/*/status").hasAnyRole("COURIER", "DISPATCHER", "ADMIN")
@@ -95,6 +96,8 @@ public class SecurityConfig {
 
                         // Customer parcel booking
                         .pathMatchers(HttpMethod.POST, "/api/v1/parcels").hasAnyRole("CUSTOMER", "MERCHANT", "ADMIN")
+
+                        .pathMatchers(HttpMethod.GET, "/api/v1/merchant/parcels").hasRole("MERCHANT")
 
                         // Merchant machine order API (permits Bearer JWT with MERCHANT/ADMIN or valid X-API-Key)
                         .pathMatchers(HttpMethod.POST, "/api/v1/merchant/parcels").hasAnyRole("MERCHANT", "ADMIN")
@@ -109,6 +112,7 @@ public class SecurityConfig {
                         .pathMatchers(HttpMethod.POST, "/graphql").authenticated()
 
                         // Authenticated user profile
+                        .pathMatchers(HttpMethod.PATCH, "/api/v1/users/me").hasRole("CUSTOMER")
                         .pathMatchers("/api/v1/users/me").authenticated()
 
                         // Authenticated parcel details, receipts, and live SSE event streams

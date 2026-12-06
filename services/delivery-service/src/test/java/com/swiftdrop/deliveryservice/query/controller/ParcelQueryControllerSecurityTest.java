@@ -13,8 +13,10 @@ import com.swiftdrop.deliveryservice.core.ParcelStatus;
 import com.swiftdrop.deliveryservice.query.dto.PagedResponse;
 import com.swiftdrop.deliveryservice.query.dto.ParcelDetailResponse;
 import com.swiftdrop.deliveryservice.query.dto.ParcelStatusHistoryResponse;
+import com.swiftdrop.deliveryservice.query.dto.ParcelStatusGroup;
 import com.swiftdrop.deliveryservice.query.exception.ParcelAccessDeniedException;
 import com.swiftdrop.deliveryservice.query.service.DefaultParcelQueryService;
+import com.swiftdrop.deliveryservice.query.service.MerchantOrderQueryService;
 import com.swiftdrop.deliveryservice.security.ReceiptSecurityConfiguration;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
@@ -50,7 +52,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(controllers = ParcelQueryController.class,
+@WebMvcTest(controllers = {ParcelQueryController.class, MerchantOrderQueryController.class},
         excludeAutoConfiguration = org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration.class)
 @Import({ReceiptSecurityConfiguration.class, ParcelQueryProblemHandler.class})
 class ParcelQueryControllerSecurityTest {
@@ -65,6 +67,9 @@ class ParcelQueryControllerSecurityTest {
 
     @MockitoBean
     private DefaultParcelQueryService queryService;
+
+    @MockitoBean
+    private MerchantOrderQueryService merchantOrderQueryService;
 
     private static final UUID PARCEL_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
     private static final UUID MERCHANT_ID = UUID.fromString("22222222-2222-2222-2222-222222222222");
@@ -162,6 +167,28 @@ class ParcelQueryControllerSecurityTest {
     }
 
     // --- Authentication Invariant Tests ---
+
+    @Test
+    void merchantOrderReadRejectsMachineKeysAndNonMerchantJwt() throws Exception {
+        mvc.perform(get("/api/v1/merchant/parcels").header("X-API-Key", "synthetic-key"))
+                .andExpect(status().isUnauthorized());
+        String customer = issueToken(SENDER_SUB, List.of("CUSTOMER"), null, trustedRsaKey, "swiftdrop-api", null);
+        mvc.perform(get("/api/v1/merchant/parcels").header(HttpHeaders.AUTHORIZATION, "Bearer " + customer))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(merchantOrderQueryService);
+    }
+
+    @Test
+    void merchantOrderReadUsesBearerAndRequestedPage() throws Exception {
+        when(merchantOrderQueryService.listOrders(any(Jwt.class), eq(1), eq(20), eq("ABC"), eq("DELIVERED")))
+                .thenReturn(new PagedResponse<>(List.of(), 1, 20, 0, 0, false, true));
+        String merchant = issueToken(SENDER_SUB, List.of("MERCHANT"), null, trustedRsaKey, "swiftdrop-api", null);
+        mvc.perform(get("/api/v1/merchant/parcels?page=1&q=ABC&status=DELIVERED")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + merchant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentPage").value(1))
+                .andExpect(jsonPath("$.items.length()").value(0));
+    }
 
     @Test
     @DisplayName("Unauthenticated request returns 401 ProblemDetail")
@@ -485,6 +512,31 @@ class ParcelQueryControllerSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.statusGroup").doesNotHaveJsonPath());
+    }
+
+    @Test
+    void filteredParcelPageDeclaresItsAppliedGroup() throws Exception {
+        when(queryService.listParcelsForCaller(any(Jwt.class), any(), eq(ParcelStatusGroup.COMPLETED)))
+                .thenReturn(new PagedResponse<>(List.of(sampleDetailResponse()), 0, 20, 1, 1, false, false));
+        String token = issueToken(SENDER_SUB, List.of("CUSTOMER"), null, trustedRsaKey, "swiftdrop-api", null);
+
+        mvc.perform(get("/api/v1/parcels?statusGroup=COMPLETED")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.statusGroup").value("COMPLETED"))
+                .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.totalElements").value(1));
+    }
+
+    @Test
+    void invalidGroupNeverQueriesParcelData() throws Exception {
+        String token = issueToken(SENDER_SUB, List.of("CUSTOMER"), null, trustedRsaKey, "swiftdrop-api", null);
+
+        mvc.perform(get("/api/v1/parcels?statusGroup=unknown")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(queryService);
     }
 }

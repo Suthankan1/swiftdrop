@@ -31,6 +31,8 @@ In accordance with [SwiftDrop Architecture Baseline v1.3](../../docs/architectur
 - **Graceful Error Translation:** Emits standardized RFC 7807 `ProblemDetail` JSON responses on HTTP 401, 403, and 503 (downstream unavailable) without leaking stack traces or internal topology.
 - **Health Monitoring:** Exposes `/actuator/health` publicly for container probes; keeps internal actuator management endpoints unexposed.
 
+For requests carrying a user JWT, the Gateway checks account access with Accounts. A fresh allow can be reused for the configured TTL. When an unknown or expired allow cannot be confirmed, the Gateway returns a retryable HTTP 503 and includes a five-second retry interval. A known disabled account keeps its HTTP 401 response until Accounts confirms it is active. Anonymous public requests and machine credentials continue through their own policies.
+
 ### 2.2 What the Gateway Does NOT Do
 - **No Database / Persistence:** The Gateway has zero database dependencies, entities, or local storage.
 - **No Business Logic:** Profile persistence, user registration, role assignment, and ownership verification belong exclusively to [Accounts & Partners Service](../accounts-service/) (Issue #5).
@@ -55,7 +57,8 @@ In accordance with [SwiftDrop Architecture Baseline v1.3](../../docs/architectur
 | `GET` | `/api/v1/tracking/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/tracking/**` | Delivery Operations | No (Public, SSE unbuffered) | 10 |
 | `POST` | `/api/v1/merchant/parcels/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/merchant/parcels/**` | Delivery Operations | Yes (`ROLE_MERCHANT` via JWT or `X-API-Key`) | 10 |
 | `POST, GET` | `/api/v1/assignments/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/assignments/**` | Delivery Operations | Yes (`ROLE_COURIER`, `ROLE_DISPATCHER`, `ROLE_ADMIN`) | 10 |
-| `*` | `/api/v1/parcels/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/parcels/**` | Delivery Operations | Yes (Authenticated, SSE unbuffered) | 10 |
+| `GET` | `/api/v1/tracking/{trackingNumber}/events`, `/api/v1/parcels/{parcelId}/events` | `${DELIVERY_SERVICE_URL:http://localhost:8083}` | Delivery Operations | Public tracking is anonymous. Parcel events require authentication. | 5 |
+| `*` | `/api/v1/parcels/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/parcels/**` | Delivery Operations | Yes (Authenticated) | 10 |
 | `POST` | `/graphql` | `${GRAPHQL_SERVICE_URL:http://localhost:8084}/graphql` | GraphQL Query API | Yes (Authenticated) | 10 |
 | `GET` | `/actuator/health` | Local actuator handler | API Gateway | No (Public) | Local |
 
@@ -67,6 +70,8 @@ Target service URLs are configured via environment variables:
 - `GRAPHQL_SERVICE_URL` (default: `http://localhost:8084`)
 
 ---
+
+Delivery requests use the configured Gateway response timeout (`GATEWAY_RESPONSE_TIMEOUT`, default 5 seconds). An upstream response that does not arrive within that budget returns a sanitized 504. The two exact event-stream GET routes skip this response timeout so Delivery can manage the connection lifetime and heartbeats. The Gateway connection timeout, authentication and SSE limits continue to apply.
 
 ## 4. Keycloak JWT Security & Claims Enforcement
 

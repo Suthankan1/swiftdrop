@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -251,11 +251,11 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
     expect(await screen.findByText('https://warehouse.swiftdrop-partner.lk/api/webhooks')).toBeInTheDocument()
   })
 
-  it('opens delivery logs modal and displays attempt history', async () => {
+  it('distinguishes queued jobs from real attempts in delivery logs', async () => {
     const user = userEvent.setup()
 
     const mockDeliveries = {
-      totalElements: 1,
+      totalElements: 4,
       deliveries: [
         {
           deliveryId: 'deliv-test-01',
@@ -267,6 +267,34 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
           lastHttpStatusCode: 200,
           lastResponseTimeMs: 145,
           errorSummary: null,
+        },
+        {
+          deliveryId: 'deliv-test-02',
+          eventId: 'evt-test-02',
+          parcelId: 'parcel-test-02',
+          status: 'PENDING',
+          attemptCount: 0,
+          lastAttemptAt: '2026-10-24T00:11:00Z',
+        },
+        {
+          deliveryId: 'deliv-test-03',
+          eventId: 'evt-test-03',
+          parcelId: 'parcel-test-03',
+          status: 'PENDING',
+          attemptCount: 1,
+          lastAttemptAt: '2026-10-24T00:12:00Z',
+          createdAt: '2026-10-24T00:12:00Z',
+          latestAttemptAt: null,
+        },
+        {
+          deliveryId: 'deliv-test-04',
+          eventId: 'evt-test-04',
+          parcelId: 'parcel-test-04',
+          status: 'PROCESSING',
+          attemptCount: 0,
+          lastAttemptAt: '2026-10-24T00:13:00Z',
+          createdAt: '2026-10-24T00:13:00Z',
+          latestAttemptAt: '2026-10-24T00:14:00Z',
         },
       ],
     }
@@ -294,11 +322,118 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
     expect(screen.getByText('SUCCESS')).toBeInTheDocument()
     expect(screen.getByText('145 ms')).toBeInTheDocument()
     expect(screen.getByText('200')).toBeInTheDocument()
+    expect(screen.getByText('24/10/2026, 00:10:00')).toBeInTheDocument()
+    expect(screen.getAllByText('Not attempted')).toHaveLength(2)
+    expect(screen.getByText('24/10/2026, 00:14:00')).toBeInTheDocument()
+    expect(screen.queryByText('24/10/2026, 00:11:00')).not.toBeInTheDocument()
+    expect(screen.queryByText('24/10/2026, 00:12:00')).not.toBeInTheDocument()
+    expect(screen.queryByText('24/10/2026, 00:13:00')).not.toBeInTheDocument()
     expect(screen.getByText(/response contents are private/i)).toBeInTheDocument()
 
     // Close dialog
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('reaches the twenty-first record, retries the same page and returns to the first page', async () => {
+    const user = userEvent.setup()
+    const sampleDelivery = (index: number) => ({
+      deliveryId: `delivery-${index}`,
+      eventId: `event-${index}`,
+      parcelId: `parcel-${index}`,
+      status: 'FAILED',
+      attemptCount: 1,
+      lastAttemptAt: '2026-10-24T00:02:00Z',
+      errorSummary: `Fixture result ${index}`,
+    })
+    const calls: Array<[string | null, string | null]> = []
+    let failLastPage = true
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async input => {
+      const url = new URL(String(input))
+      if (!url.pathname.endsWith('/deliveries')) return Response.json({ subscriptions: [mockSubscription1] })
+
+      const page = url.searchParams.get('page')
+      calls.push([page, url.searchParams.get('size')])
+      if (page === '1' && failLastPage) {
+        failLastPage = false
+        return new Response(null, { status: 503 })
+      }
+      const deliveries = page === '1'
+        ? [sampleDelivery(21)]
+        : Array.from({ length: 20 }, (_, index) => sampleDelivery(index + 1))
+      return Response.json({ totalElements: 21, deliveries })
+    }))
+    renderWebhooks(authenticatedMerchant())
+    await user.click(await screen.findByRole('button', { name: 'Delivery Logs' }))
+
+    expect(await screen.findByText('Fixture result 20')).toBeInTheDocument()
+    const next = screen.getByRole('button', { name: 'Next page' })
+    const previous = screen.getByRole('button', { name: 'Previous page' })
+    expect(previous).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByText(/Page 1 of 2 · 21 records/)).toBeInTheDocument()
+
+    next.focus()
+    await user.keyboard('{Enter}')
+    const retry = await screen.findByRole('button', { name: 'Retry Loading' })
+    expect(screen.queryByText('Fixture result 20')).not.toBeInTheDocument()
+    await user.click(retry)
+    expect(await screen.findByText('Fixture result 21')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Webhook Delivery Logs' })).toHaveFocus()
+    expect(screen.getAllByText('Fixture result 21')).toHaveLength(1)
+    expect(screen.getByText(/Page 2 of 2 · 21 records/)).toBeInTheDocument()
+    expect(next).toHaveAttribute('aria-disabled', 'true')
+    await user.click(next)
+
+    await user.click(previous)
+    expect(await screen.findByText('Fixture result 20')).toBeInTheDocument()
+    expect(screen.queryByText('Fixture result 21')).not.toBeInTheDocument()
+    expect(calls).toEqual([['0', '20'], ['1', '20'], ['1', '20'], ['0', '20']])
+  })
+
+  it('aborts a pending page and starts a different subscription at page one', async () => {
+    const user = userEvent.setup()
+    const secondSubscription = { ...mockSubscription1, subscriptionId: 'sub-uuid-002', httpsUrl: 'https://other.example.test/webhooks' }
+    const requestLog: string[] = []
+    let staleSignal: AbortSignal | null | undefined
+    let completeStaleRequest: (response: Response) => void = () => {}
+    const staleRequest = new Promise<Response>(resolve => { completeStaleRequest = resolve })
+    const fixture = {
+      deliveryId: 'delivery-1', eventId: 'event-1', parcelId: 'parcel-1', status: 'PENDING',
+      attemptCount: 0, lastAttemptAt: '2026-10-24T00:02:00Z',
+    }
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(String(input))
+      if (!url.pathname.endsWith('/deliveries')) return Response.json({ subscriptions: [mockSubscription1, secondSubscription] })
+
+      const page = url.searchParams.get('page')
+      const first = url.pathname.includes(mockSubscription1.subscriptionId)
+      requestLog.push(`${first ? 'first' : 'second'}:${page}`)
+      if (first && page === '1') {
+        staleSignal = init?.signal
+        return staleRequest
+      }
+      return Response.json({ totalElements: first ? 21 : 1, deliveries: [{
+        ...fixture,
+        errorSummary: first ? 'First subscription fixture' : 'Second subscription fixture',
+      }] })
+    }))
+    renderWebhooks(authenticatedMerchant())
+    const buttons = await screen.findAllByRole('button', { name: 'Delivery Logs' })
+    await user.click(buttons[0]!)
+    await user.click(await screen.findByRole('button', { name: 'Next page' }))
+    expect(staleSignal?.aborted).toBe(false)
+    await user.keyboard('{Escape}')
+    expect(staleSignal?.aborted).toBe(true)
+
+    await user.click(buttons[1]!)
+    expect(await screen.findByText('Second subscription fixture')).toBeInTheDocument()
+    await act(async () => {
+      completeStaleRequest(Response.json({ totalElements: 21, deliveries: [{ ...fixture, errorSummary: 'Obsolete fixture result' }] }))
+      await staleRequest
+    })
+    expect(screen.queryByText('Obsolete fixture result')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Webhook delivery history pagination' })).not.toBeInTheDocument()
+    expect(requestLog).toEqual(['first:0', 'first:1', 'second:0'])
   })
 
   it('prompts confirmation modal before deactivating a subscription', async () => {

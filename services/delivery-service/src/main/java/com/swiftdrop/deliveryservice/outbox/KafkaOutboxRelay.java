@@ -3,7 +3,6 @@ package com.swiftdrop.deliveryservice.outbox;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -125,10 +124,8 @@ public class KafkaOutboxRelay {
         Instant expiresAt = now.plusSeconds(properties.getClaimTimeoutSeconds());
         for (OutboxEvent event : candidates) {
             event.setStatus(OutboxStatus.IN_FLIGHT);
-            event.setClaimedBy(workerId);
+            event.setClaimedBy(workerId + "/" + UUID.randomUUID());
             event.setClaimExpiresAt(expiresAt);
-            event.setLastAttemptAt(now);
-            event.setAttemptCount(event.getAttemptCount() + 1);
         }
 
         return outboxEventRepository.saveAll(candidates);
@@ -140,45 +137,71 @@ public class KafkaOutboxRelay {
      * Step 2: Publish to Kafka with broker acknowledgement.
      */
     private boolean dispatchEvent(OutboxEvent event) {
+        UUID eventId = event.getEventId();
+        String claimToken = event.getClaimedBy();
+        Instant now = Instant.now();
+        Instant expiresAt = now.plusSeconds(properties.getClaimTimeoutSeconds());
+        boolean renewed = inTransaction(() -> outboxEventRepository
+                .prepareClaimForSend(eventId, claimToken, now, expiresAt) == 1);
+        if (!renewed || !Instant.now().isBefore(expiresAt)) {
+            recordStaleClaim(eventId);
+            return false;
+        }
+
         // The configured topic wins, so KAFKA_TOPIC_PARCEL_LIFECYCLE reaches producers and consumers alike.
         String topic = (properties.getTopic() != null && !properties.getTopic().isBlank())
                 ? properties.getTopic()
                 : event.getTopic();
 
-        String correlationId = extractCorrelationId(event);
-
-        return CorrelationContext.executeWith(correlationId, () -> {
+        return CorrelationContext.executeWith(extractCorrelationId(event), () -> {
+            SendResult<String, String> sendResult;
             try {
                 CompletableFuture<SendResult<String, String>> future = kafkaTemplate.send(
                         topic,
                         event.getPartitionKey(),
                         event.getPayload()
                 );
-
-                // Bounded wait for broker acknowledgement
-                SendResult<String, String> sendResult = future.get(5, TimeUnit.SECONDS);
-                Instant ackTime = Instant.now();
-
-                inTransaction(() -> { markPublished(event.getEventId(), ackTime); return null; });
-                if (outboxMetrics != null) {
-                    outboxMetrics.recordPublish(true);
-                }
-                log.debug("Event {} published to partition {} offset {}",
-                        event.getEventId(),
-                        sendResult.getRecordMetadata().partition(),
-                        sendResult.getRecordMetadata().offset());
-                return true;
-
+                sendResult = future.get(5, TimeUnit.SECONDS);
             } catch (Exception e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
                 String errorMsg = sanitizeError(e.getMessage());
-                log.warn("Failed to publish outbox event {}: {}", event.getEventId(), errorMsg);
-                inTransaction(() -> { markFailed(event.getEventId(), errorMsg); return null; });
-                if (outboxMetrics != null) {
-                    outboxMetrics.recordPublish(false);
+                boolean recorded = inTransaction(() -> markFailed(eventId, claimToken, errorMsg));
+                if (recorded) {
+                    log.warn("Failed to publish outbox event {}: {}", eventId, errorMsg);
+                    recordPublish(false);
+                } else {
+                    recordStaleClaim(eventId);
                 }
                 return false;
             }
+
+            Instant ackTime = Instant.now();
+            if (!inTransaction(() -> markPublished(eventId, claimToken, ackTime))) {
+                recordStaleClaim(eventId);
+                return false;
+            }
+            recordPublish(true);
+            log.debug("Event {} published to partition {} offset {}",
+                    eventId,
+                    sendResult.getRecordMetadata().partition(),
+                    sendResult.getRecordMetadata().offset());
+            return true;
         });
+    }
+
+    private void recordPublish(boolean success) {
+        if (outboxMetrics != null) {
+            outboxMetrics.recordPublish(success);
+        }
+    }
+
+    private void recordStaleClaim(UUID eventId) {
+        if (outboxMetrics != null) {
+            outboxMetrics.recordStaleClaim();
+        }
+        log.debug("Ignoring obsolete outbox claim for event {}", eventId);
     }
 
     private String extractCorrelationId(OutboxEvent event) {
@@ -197,23 +220,24 @@ public class KafkaOutboxRelay {
      * Step 3: Record broker acknowledgement and mark PUBLISHED in a dedicated transaction.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void markPublished(UUID eventId, Instant acknowledgedAt) {
-        outboxEventRepository.findById(eventId).ifPresent(event -> {
+    public boolean markPublished(UUID eventId, String claimToken, Instant acknowledgedAt) {
+        return outboxEventRepository.lockClaimedEvent(eventId, OutboxStatus.IN_FLIGHT, claimToken).map(event -> {
             event.setStatus(OutboxStatus.PUBLISHED);
             event.setAcknowledgedAt(acknowledgedAt);
             event.setClaimedBy(null);
             event.setClaimExpiresAt(null);
             event.setLastError(null);
             outboxEventRepository.save(event);
-        });
+            return true;
+        }).orElse(false);
     }
 
     /**
      * Step 4: Handle failure with exponential backoff or dead-lettering in a dedicated transaction.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void markFailed(UUID eventId, String errorMessage) {
-        outboxEventRepository.findById(eventId).ifPresent(event -> {
+    public boolean markFailed(UUID eventId, String claimToken, String errorMessage) {
+        return outboxEventRepository.lockClaimedEvent(eventId, OutboxStatus.IN_FLIGHT, claimToken).map(event -> {
             event.setLastError(errorMessage);
             event.setClaimedBy(null);
             event.setClaimExpiresAt(null);
@@ -231,7 +255,8 @@ public class KafkaOutboxRelay {
             }
 
             outboxEventRepository.save(event);
-        });
+            return true;
+        }).orElse(false);
     }
 
     /**

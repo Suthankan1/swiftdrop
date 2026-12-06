@@ -83,9 +83,9 @@ describe('Merchant review route and production boundary', () => {
       expect(api.list).not.toHaveBeenCalled()
     } finally { sessionStorage.clear(); localStorage.clear() }
   })
-  it('accepts a genuine ADMIN role alongside other roles', () => {
+  it('accepts a genuine ADMIN role alongside other roles', async () => {
     setup(undefined, auth(['CUSTOMER', 'ADMIN']), true)
-    expect(screen.getByRole('heading', { name: 'Merchant review' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Merchant review' })).toBeInTheDocument()
   })
   it('connects to Accounts review service with authenticated Gateway requests when rendered in production routes', async () => {
     const fetchRequest = vi.fn(async () => new Response(JSON.stringify({ content: [], page: 0, last: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }))

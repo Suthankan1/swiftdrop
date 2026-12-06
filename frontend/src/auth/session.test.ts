@@ -59,6 +59,7 @@ describe('in-memory Keycloak session', () => {
       snapshot: { status: 'unauthenticated', subject: null, roles: [] },
       problem: error === 'access_denied' ? 'cancelled' : 'invalid-callback',
       sessionGeneration: 0,
+      logoutStage: 'idle',
     })
     expect(window.location.search).toBe('')
     expect(client.clearToken).toHaveBeenCalled()
@@ -118,6 +119,26 @@ describe('in-memory Keycloak session', () => {
     expect(client.logout).toHaveBeenCalledWith({ redirectUri: 'http://localhost:5173/', logoutMethod: 'POST' })
     expect(session.getState().snapshot.subject).toBeNull()
     expect(await session.getAccessToken()).toBeNull()
+  })
+  it('keeps local access cleared while a provider logout fails and is retried', async () => {
+    const { session, client } = fixture(true)
+    await session.initialize()
+    const blockedLogout = deferred<void>()
+    client.logout.mockReturnValueOnce(blockedLogout.promise).mockResolvedValueOnce(undefined)
+
+    const attempt = session.logout()
+    await vi.waitFor(() => expect(client.logout).toHaveBeenCalledOnce())
+    expect(session.getState().logoutStage).toBe('provider-pending')
+    expect(session.getState().snapshot.status).toBe('unauthenticated')
+    expect(await session.getAccessToken()).toBeNull()
+
+    blockedLogout.reject(new Error('Fixture provider unavailable'))
+    await attempt
+    expect(session.getState().logoutStage).toBe('provider-unavailable')
+    await session.logout()
+    expect(client.logout).toHaveBeenCalledTimes(2)
+    expect(session.getState().logoutStage).toBe('provider-pending')
+    expect(session.getState().snapshot.status).toBe('unauthenticated')
   })
   it('retries a 401 once with a refreshed Bearer and expires on repeated rejection', async () => {
     const { session, client } = fixture(true)
@@ -243,6 +264,7 @@ describe('in-memory Keycloak session', () => {
         snapshot: { status: 'unauthenticated', subject: null, roles: [] },
         problem: null,
         sessionGeneration: 1,
+        logoutStage: 'idle',
       })
     } finally {
       refresh.resolve(false)

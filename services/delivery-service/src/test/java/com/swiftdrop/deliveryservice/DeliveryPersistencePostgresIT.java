@@ -9,6 +9,7 @@ import com.swiftdrop.deliveryservice.idempotency.IdempotencyStatus;
 import com.swiftdrop.deliveryservice.status.StatusHistory;
 import com.swiftdrop.deliveryservice.status.StatusHistoryRepository;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,10 +68,67 @@ class DeliveryPersistencePostgresIT {
     private PlatformTransactionManager transactionManager;
 
     @Test
-    @DisplayName("Verify clean Flyway V1 migration execution on real PostgreSQL")
+    void upgradesV12AfterLockContentionWithoutLosingOutboxUniqueness() throws Exception {
+        String schema = "outbox_index_upgrade";
+        var migrations = Flyway.configure()
+                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .defaultSchema(schema)
+                .schemas(schema);
+        migrations.target("12").load().migrate();
+        assertThat(outboxVersionIndexes(schema))
+                .containsExactly("idx_outbox_aggregate_version", "uq_outbox_aggregate_version");
+
+        UUID parcel = UUID.randomUUID();
+        jdbc.update("INSERT INTO outbox_index_upgrade.parcels (parcel_id, tracking_number, sender_sub) VALUES (?, ?, ?)",
+                parcel, "SWD-INDEX-UPGRADE", "fixture-sender");
+        String insertEvent = """
+                INSERT INTO outbox_index_upgrade.outbox_events
+                    (event_id, aggregate_id, aggregate_version, event_type, payload, partition_key)
+                VALUES (?, ?, 1, 'parcel.status.changed.v1', '{}'::jsonb, ?)
+                """;
+        jdbc.update(insertEvent, UUID.randomUUID(), parcel, parcel.toString());
+
+        Flyway upgrade = migrations.target("13").load();
+        try (var reader = jdbc.getDataSource().getConnection()) {
+            reader.setAutoCommit(false);
+            try (var lock = reader.createStatement()) {
+                lock.execute("LOCK TABLE outbox_index_upgrade.outbox_events IN ACCESS SHARE MODE");
+                assertThatThrownBy(upgrade::migrate)
+                        .isInstanceOf(FlywayException.class)
+                        .hasMessageContaining("55P03");
+            } finally {
+                reader.rollback();
+            }
+        }
+
+        assertThat(outboxVersionIndexes(schema))
+                .containsExactly("idx_outbox_aggregate_version", "uq_outbox_aggregate_version");
+        assertThat(upgrade.info().current().getVersion().getVersion()).isEqualTo("12");
+        upgrade.migrate();
+
+        assertThat(outboxVersionIndexes(schema)).containsExactly("uq_outbox_aggregate_version");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_index_upgrade.outbox_events", Long.class))
+                .isEqualTo(1L);
+        assertThatThrownBy(() -> jdbc.update(insertEvent, UUID.randomUUID(), parcel, parcel.toString()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("uq_outbox_aggregate_version");
+    }
+
+    private List<String> outboxVersionIndexes(String schema) {
+        return jdbc.queryForList("""
+                SELECT indexname FROM pg_indexes
+                WHERE schemaname = ? AND tablename = 'outbox_events'
+                    AND indexname IN ('idx_outbox_aggregate_version', 'uq_outbox_aggregate_version')
+                ORDER BY indexname
+                """, String.class, schema);
+    }
+
+
+    @Test
+    @DisplayName("Verify clean Flyway migrations through V13 on real PostgreSQL")
     void testFlywayMigrationExecution() {
         var info = flyway.info();
-        assertThat(info.applied()).hasSize(11); // V11 adds partial index on active courier assignments
+        assertThat(info.applied()).hasSize(13);
         assertThat(info.applied()[0].getDescription()).isEqualTo("create delivery schema");
         assertThat(info.applied()[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(info.applied()[1].getDescription()).isEqualTo("create delivery assignments schema");
@@ -89,6 +147,12 @@ class DeliveryPersistencePostgresIT {
         assertThat(info.applied()[7].getVersion().getVersion()).isEqualTo("8");
         assertThat(info.applied()[10].getDescription()).isEqualTo("add active assignments partial idx");
         assertThat(info.applied()[10].getVersion().getVersion()).isEqualTo("11");
+        assertThat(info.applied()[11].getDescription()).isEqualTo("widen parcel rate version");
+        assertThat(info.applied()[11].getVersion().getVersion()).isEqualTo("12");
+        assertThat(info.applied()[12].getDescription()).isEqualTo("drop redundant outbox version index");
+        assertThat(info.applied()[12].getVersion().getVersion()).isEqualTo("13");
+        assertThat(outboxVersionIndexes("public")).containsExactly("uq_outbox_aggregate_version");
+
 
         // Verify tables exist in public schema
         List<String> tables = jdbc.queryForList(

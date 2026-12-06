@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.swiftdrop.communicationsservice.webhook.WebhookEventFixtures.storeValidSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -165,8 +166,12 @@ class SyntheticEndToEndFlowTest {
         delivery.setStatus(WebhookDeliveryStatus.PROCESSING);
         delivery.setAttemptCount(0);
         delivery.setCorrelationId(syntheticCorrelationId);
+        storeValidSnapshot(delivery);
 
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.claimDelivery(eq(deliveryId), any(), any(), any(), any())).thenReturn(1);
+        when(deliveryRepository.existsByDeliveryIdAndStatusAndLeaseToken(eq(deliveryId), any(), any())).thenReturn(true);
+        when(deliveryRepository.lockClaimedDelivery(eq(deliveryId), any(), any())).thenReturn(Optional.of(delivery));
 
         // Step 4: Synthetic endpoint returns HTTP 500 error
         when(httpClient.send(any())).thenReturn(new WebhookHttpResponse(500, Map.of(), 120, "Internal Server Error"));

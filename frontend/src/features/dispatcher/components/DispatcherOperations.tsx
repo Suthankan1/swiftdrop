@@ -12,20 +12,12 @@ function isCourierAssignable(courier: CourierWorkload): boolean {
 
 function CourierParcelsExpanded({ courierSub, expected, api, refreshSummary }: { refreshSummary: () => void; courierSub: string; expected: number; api: ReturnType<typeof createDispatcherApi> }) {
   const auth = useAuth()
+  const [page, setPage] = useState(0)
   const query = useQuery({
-    queryKey: ['private', 'courier-active-assignments', auth.snapshot.subject, courierSub, expected],
+    queryKey: ['private', 'courier-active-assignments', auth.snapshot.subject, courierSub, expected, page],
     queryFn: async ({ signal }) => {
       try {
-        const assignments = await api.getCourierAssignments(courierSub, signal)
-        const items = await Promise.all(assignments.items.map(async assignment => {
-          try {
-            return { ...assignment, parcel: await api.getParcel(assignment.parcelId, signal) }
-          } catch (error) {
-            if (signal.aborted || (error instanceof DispatcherError && error.kind === 'auth-required')) throw error
-            return { ...assignment, parcel: null }
-          }
-        }))
-        return { items, partial: assignments.partial }
+        return await api.getCourierWorkload(courierSub, page, 10, signal)
       } catch (error) {
         if (!signal.aborted && error instanceof DispatcherError && error.kind === 'auth-required') await auth.handleSessionExpiry()
         throw error
@@ -41,22 +33,22 @@ function CourierParcelsExpanded({ courierSub, expected, api, refreshSummary }: {
 
   const retry = <Button variant="secondary" disabled={query.isFetching} onClick={() => { refreshSummary(); void query.refetch() }}>Refresh workload</Button>
   if (query.isError || !query.data) return <div role="alert">Couldn’t load this courier’s parcels. {retry}</div>
-  const { items, partial } = query.data
-  if (!items.length && !partial && expected === 0) return <p>No active parcels for this courier.</p>
+  const { items, totalElements, totalPages, hasNext, hasPrevious } = query.data
+  if (totalElements === 0 && expected === 0) return <p>No active parcels for this courier.</p>
 
   return (
     <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--sd-border, #e0e5d8)' }}>
       <p style={{ margin: '0 0 8px 0', fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-muted)' }}>
-        Assigned parcels ({items.length})
+        Assigned parcels ({totalElements})
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-        {(partial || items.length !== expected) && <p role="status">{partial ? 'Showing a partial list.' : 'The workload and parcel list have changed.'} {retry}</p>}
+        {totalElements !== expected && <p role="status">The workload and parcel list have changed. {retry}</p>}
         {items.map(item => {
-          const p = item.parcel as Record<string, unknown> | null
-          const trackingNumber = (typeof p?.trackingNumber === 'string' && p.trackingNumber) || 'Parcel details unavailable'
-          const status = (typeof p?.currentStatus === 'string' && p.currentStatus) || 'Assigned'
-          const pickup = typeof p?.pickupZone === 'string' ? p.pickupZone : (typeof p?.pickupAddress === 'string' ? p.pickupAddress : null)
-          const dropoff = typeof p?.dropoffZone === 'string' ? p.dropoffZone : (typeof p?.dropoffAddress === 'string' ? p.dropoffAddress : null)
+          const p = item.parcel
+          const trackingNumber = p?.trackingNumber ?? 'Parcel details unavailable'
+          const status = p?.currentStatus ?? 'Assigned'
+          const pickup = p?.pickupAddress
+          const dropoff = p?.dropoffAddress
           const route = pickup && dropoff ? `${pickup} → ${dropoff}` : (pickup || dropoff || null)
           const weight = typeof p?.weightKg === 'number' ? `${p.weightKg} kg` : null
 
@@ -93,6 +85,17 @@ function CourierParcelsExpanded({ courierSub, expected, api, refreshSummary }: {
           )
         })}
       </div>
+      {(totalPages > 1 || page > 0) && (
+        <nav className="pagination-controls-row" aria-label="Courier workload pagination">
+          <Button variant="secondary" size="sm" disabled={!hasPrevious || query.isFetching} onClick={() => setPage(page - 1)}>
+            Previous page
+          </Button>
+          <span aria-live="polite">Page {page + 1} of {Math.max(1, totalPages)}</span>
+          <Button variant="secondary" size="sm" disabled={!hasNext || query.isFetching} onClick={() => setPage(page + 1)}>
+            Next page
+          </Button>
+        </nav>
+      )}
     </div>
   )
 }
@@ -424,7 +427,7 @@ export function DispatcherOperations() {
                   </div>
                 )}
                 {isExpanded && (
-                  <CourierParcelsExpanded refreshSummary={() => void query.refetch()} expected={c.activeAssignmentsCount} courierSub={c.courierSub} api={api} />
+                  <CourierParcelsExpanded key={c.courierSub} refreshSummary={() => void query.refetch()} expected={c.activeAssignmentsCount} courierSub={c.courierSub} api={api} />
                 )}
               </li>
             )

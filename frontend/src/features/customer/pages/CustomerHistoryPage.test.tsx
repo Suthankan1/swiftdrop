@@ -170,6 +170,40 @@ describe('Customer History & Tracking View (Issue #27 / LATER-01)', () => {
       expect(screen.queryByText('SWD-20261025-A102')).not.toBeInTheDocument()
     })
 
+    it('uses server group totals and starts the next tab on its first page', async () => {
+      const queries: Array<[string | null, string | null]> = []
+      mockFetch.mockImplementation(async input => {
+        const url = new URL(String(input), 'http://localhost')
+        const group = url.searchParams.get('statusGroup')
+        const page = url.searchParams.get('page')
+        queries.push([group, page])
+        const isActive = group === 'ACTIVE'
+        return Response.json({
+          ...testDeliveriesPage,
+          statusGroup: group,
+          items: [isActive ? testDeliveriesPage.items[1] : testDeliveriesPage.items[0]],
+          currentPage: Number(page),
+          totalElements: isActive ? 60 : 1,
+          totalPages: isActive ? 2 : 1,
+          hasNext: isActive && page === '0',
+          hasPrevious: page !== '0',
+        })
+      })
+
+      const user = userEvent.setup()
+      renderCustomerHistory(authenticatedCustomer(), '/customer/active')
+      expect(await screen.findByText('60 total shipments')).toBeInTheDocument()
+      expect(screen.getByText('SWD-20261025-A102')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: /next page/i }))
+      await waitFor(() => expect(screen.getByRole('navigation', { name: 'Delivery history pagination' })).toHaveTextContent(/page 2 of 2/i))
+
+      await user.click(screen.getByRole('link', { name: 'Finished deliveries' }))
+      expect(await screen.findByText('1 total shipments')).toBeInTheDocument()
+      expect(screen.getByText('SWD-20261025-A101')).toBeInTheDocument()
+      expect(screen.queryByText('60 total shipments')).not.toBeInTheDocument()
+      expect(queries).toEqual([['ACTIVE', '0'], ['ACTIVE', '1'], ['COMPLETED', '0']])
+    })
+
     it('displays empty state when customer has no delivery history', async () => {
       const emptyPage: CustomerDeliveriesPage = {
         items: [],

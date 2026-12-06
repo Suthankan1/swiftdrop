@@ -44,6 +44,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static com.swiftdrop.communicationsservice.webhook.WebhookEventFixtures.eventWireJson;
+import static com.swiftdrop.communicationsservice.webhook.WebhookEventFixtures.storeValidSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -191,6 +193,8 @@ class WebhookDeliveryPipelineIntegrationTest {
 
         when(attemptRepository.save(any(WebhookAttempt.class))).thenAnswer(inv -> inv.getArgument(0));
         when(deliveryRepository.save(any(WebhookDelivery.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(deliveryRepository.existsByDeliveryIdAndStatusAndLeaseToken(
+                any(), eq(WebhookDeliveryStatus.PROCESSING), any())).thenReturn(true);
         when(replayAuditRepository.save(any(WebhookReplayAudit.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
@@ -230,7 +234,8 @@ class WebhookDeliveryPipelineIntegrationTest {
         });
 
         // 1. Ingest event and materialize job
-        WebhookMaterializationResult matResult = materializationService.processLifecycleEvent(event);
+        String originalWireJson = eventWireJson(event);
+        WebhookMaterializationResult matResult = materializationService.processLifecycleEvent(event, originalWireJson);
         assertThat(matResult.newlyPersisted()).isTrue();
         assertThat(matResult.jobsCreatedCount()).isEqualTo(1);
 
@@ -242,14 +247,17 @@ class WebhookDeliveryPipelineIntegrationTest {
         // 2. Scheduler discovers due job and acquires atomic database lease
         when(deliveryRepository.findDueDeliveries(eq(WebhookDeliveryStatus.PENDING), eq(testClock.instant()), any(Pageable.class)))
                 .thenReturn(List.of(createdJob));
-        when(deliveryRepository.claimDeliveryWithLease(eq(createdJob.getDeliveryId()), any(), any(), any(), any()))
+        when(deliveryRepository.claimDeliveryWithLease(eq(createdJob.getDeliveryId()), any(), any(), any(), any(), any()))
                 .thenReturn(1); // Worker 1 wins lease
+        when(deliveryRepository.lockClaimedDelivery(eq(createdJob.getDeliveryId()), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(createdJob));
 
         // 3. Mock receiver verifies signature contract and returns 200 OK
         AtomicBoolean receiverVerifiedSignature = new AtomicBoolean(false);
         when(httpClient.send(any(WebhookHttpRequest.class))).thenAnswer(inv -> {
             WebhookHttpRequest req = inv.getArgument(0);
             assertThat(req.url()).isEqualTo(DESTINATION_URL);
+            assertThat(req.payloadJson()).isEqualTo(originalWireJson);
             assertThat(req.signatureHeader()).startsWith("t=");
             assertThat(req.signatureHeader()).contains(",v1=");
 
@@ -294,7 +302,7 @@ class WebhookDeliveryPipelineIntegrationTest {
                 .thenReturn(List.of(job));
 
         // Worker 2 attempts to claim lease, but Worker 1 already updated it (claim returns 0)
-        when(deliveryRepository.claimDeliveryWithLease(eq(job.getDeliveryId()), any(), any(), any(), any()))
+        when(deliveryRepository.claimDeliveryWithLease(eq(job.getDeliveryId()), any(), any(), any(), any(), any()))
                 .thenReturn(0);
 
         int executed = scheduler.schedulePendingDeliveries();
@@ -313,11 +321,14 @@ class WebhookDeliveryPipelineIntegrationTest {
         );
         delivery.setStatus(WebhookDeliveryStatus.PENDING);
         delivery.setNextAttemptAt(testClock.instant());
+        storeValidSnapshot(delivery);
 
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
-        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), any(), any())).thenReturn(1);
+        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), any(), any(), any())).thenReturn(1);
 
         // Attempt 1: Transport timeout (e.g. DNS / connect timeout)
+        when(deliveryRepository.lockClaimedDelivery(eq(delivery.getDeliveryId()), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(delivery));
         when(httpClient.send(any(WebhookHttpRequest.class)))
                 .thenThrow(new HttpTimeoutException("Connection timed out after 5000ms"));
 
@@ -416,6 +427,7 @@ class WebhookDeliveryPipelineIntegrationTest {
         delivery.setStatus(WebhookDeliveryStatus.EXHAUSTED);
         delivery.setAttemptCount(5);
         delivery.setNextAttemptAt(null);
+        storeValidSnapshot(delivery);
 
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
 
@@ -442,9 +454,11 @@ class WebhookDeliveryPipelineIntegrationTest {
         assertThat(delivery.getNextAttemptAt()).isNotNull();
 
         // 3. Scheduler discovers replayed job and executes attempt #1 of replay
+        when(deliveryRepository.lockClaimedDelivery(eq(delivery.getDeliveryId()), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(delivery));
         when(deliveryRepository.findDueDeliveries(eq(WebhookDeliveryStatus.PENDING), any(), any()))
                 .thenReturn(List.of(delivery));
-        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), any(), any())).thenReturn(1);
+        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), any(), any(), any())).thenReturn(1);
         when(httpClient.send(any(WebhookHttpRequest.class)))
                 .thenReturn(new WebhookHttpResponse(200, Map.of(), 110));
 
@@ -469,6 +483,7 @@ class WebhookDeliveryPipelineIntegrationTest {
         when(destinationValidator.validate(DESTINATION_URL))
                 .thenThrow(new InvalidWebhookDestinationException("Private RFC 1918 destination blocked"));
 
+        allowDirectClaim(jobSsrf);
         executionService.executeDelivery(jobSsrf);
 
         assertThat(jobSsrf.getStatus()).isEqualTo(WebhookDeliveryStatus.FAILED);
@@ -483,6 +498,7 @@ class WebhookDeliveryPipelineIntegrationTest {
         when(httpClient.send(any(WebhookHttpRequest.class)))
                 .thenReturn(new WebhookHttpResponse(400, Map.of(), 90));
 
+        allowDirectClaim(job400);
         executionService.executeDelivery(job400);
 
         assertThat(job400.getStatus()).isEqualTo(WebhookDeliveryStatus.FAILED);
@@ -495,6 +511,7 @@ class WebhookDeliveryPipelineIntegrationTest {
         when(httpClient.send(any(WebhookHttpRequest.class)))
                 .thenReturn(new WebhookHttpResponse(302, Map.of(), 60));
 
+        allowDirectClaim(job302);
         executionService.executeDelivery(job302);
 
         assertThat(job302.getStatus()).isEqualTo(WebhookDeliveryStatus.FAILED);
@@ -510,15 +527,23 @@ class WebhookDeliveryPipelineIntegrationTest {
         crashedJob.setStatus(WebhookDeliveryStatus.PROCESSING);
         crashedJob.setUpdatedAt(testClock.instant().minusSeconds(400)); // Stalled beyond 300s lease
 
-        when(deliveryRepository.findByStatusAndUpdatedAtLessThanEqual(eq(WebhookDeliveryStatus.PROCESSING), any(Instant.class)))
-                .thenReturn(List.of(crashedJob));
+        when(deliveryRepository.recoverExpiredLeases(
+                eq(WebhookDeliveryStatus.PENDING), eq(WebhookDeliveryStatus.PROCESSING), any(), any()))
+                .thenAnswer(invocation -> {
+                    crashedJob.setStatus(WebhookDeliveryStatus.PENDING);
+                    crashedJob.setNextAttemptAt(testClock.instant());
+                    crashedJob.setLeaseToken(null);
+                    return 1;
+                });
 
         int recovered = scheduler.recoverStalledDeliveries();
 
         assertThat(recovered).isEqualTo(1);
         assertThat(crashedJob.getStatus()).isEqualTo(WebhookDeliveryStatus.PENDING);
         assertThat(crashedJob.getNextAttemptAt()).isEqualTo(testClock.instant());
-        verify(deliveryRepository).save(crashedJob);
+        verify(deliveryRepository).recoverExpiredLeases(
+                WebhookDeliveryStatus.PENDING, WebhookDeliveryStatus.PROCESSING,
+                testClock.instant(), testClock.instant().minusSeconds(300));
     }
 
     @Test
@@ -530,6 +555,7 @@ class WebhookDeliveryPipelineIntegrationTest {
         when(httpClient.send(any(WebhookHttpRequest.class)))
                 .thenReturn(new WebhookHttpResponse(500, Map.of("Authorization", List.of("Bearer super_secret")), 150));
 
+        allowDirectClaim(delivery);
         executionService.executeDelivery(delivery);
 
         ArgumentCaptor<WebhookAttempt> attemptCaptor = ArgumentCaptor.forClass(WebhookAttempt.class);
@@ -539,6 +565,13 @@ class WebhookDeliveryPipelineIntegrationTest {
         assertThat(attempt.getErrorSummary()).doesNotContain(PLAIN_SECRET);
         assertThat(attempt.getErrorSummary()).doesNotContain("super_secret");
         assertThat(attempt.getErrorSummary()).doesNotContain("Bearer");
+    }
+
+    private void allowDirectClaim(WebhookDelivery job) {
+        storeValidSnapshot(job);
+        when(deliveryRepository.claimDelivery(eq(job.getDeliveryId()), any(), any(), any(), any())).thenReturn(1);
+        when(deliveryRepository.lockClaimedDelivery(eq(job.getDeliveryId()), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(job));
     }
 
     /**

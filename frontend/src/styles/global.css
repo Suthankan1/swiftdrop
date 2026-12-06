@@ -26,6 +26,7 @@
   --sd-brand-border: #dde3d4;
   --sd-brand-border-subtle: #edf1e6;
   --sd-brand-muted: #5a6b5c;
+  --sd-customer-heading-text: #047857;
 
   /* Semantic Feedback Tokens */
   --sd-success-bg: #ecfdf5;
@@ -636,6 +637,14 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
 .customer-nav-tab { font-size: 14px; text-decoration: none; font-weight: 550; padding: 12px 18px; border-bottom: 2px solid transparent; color: var(--color-muted); transition: color .15s, border-color .15s; }
 .customer-nav-tab:hover { color: var(--color-ink); }
 .customer-nav-tab.is-active { color: var(--color-teal); border-bottom-color: var(--color-teal); }
+
+.workspace-mobile-nav { display: none; }
+@media (max-width: 760px) {
+  .workspace-mobile-nav { display: block; margin-bottom: 18px; }
+  .workspace-mobile-nav .form-control { min-height: 44px; }
+  .merchant-workspace-tabs .workspace-mobile-nav { margin: 0; padding-block: 8px; }
+  .workspace-mobile-nav + :is(.merchant-sub-nav, .customer-sub-nav) { display: none; }
+}
 
 /* Customer Feedback Banner */
 .feedback-banner { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-radius: 6px; font-size: 13px; margin-bottom: 24px; font-weight: 500; }
@@ -1406,7 +1415,15 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
 }
 
 @media (max-width: 760px) {
-  .quote-workflow-grid { grid-template-columns: 1fr; gap: 20px; }
+  .quote-workflow-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .quote-workflow-grid > *,
+  .customer-quote-page .form-group,
+  .customer-quote-page .form-control { min-width: 0; }
+  .customer-quote-page :is(.form-group-grid, .dimensions-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .customer-quote-page .button { max-width: 100%; white-space: normal; }
+  .customer-quote-page .quote-card-header { flex-wrap: wrap; }
   .form-group-grid { grid-template-columns: 1fr; }
   .dimensions-grid { grid-template-columns: 1fr; }
   .confirmed-details-grid { grid-template-columns: 1fr; }
@@ -2411,7 +2428,7 @@ ol.timeline-stepper { list-style: none; padding: 0; margin-left: 0; }
   padding-left: 18px;
 }
 .customer-page .page-heading .eyebrow {
-  color: #059669;
+  color: var(--sd-customer-heading-text);
   font-weight: 700;
 }
 

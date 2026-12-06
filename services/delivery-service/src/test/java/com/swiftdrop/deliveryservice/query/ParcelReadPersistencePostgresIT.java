@@ -5,6 +5,11 @@ import com.swiftdrop.deliveryservice.assignment.DeliveryAssignmentRepository;
 import com.swiftdrop.deliveryservice.core.Parcel;
 import com.swiftdrop.deliveryservice.core.ParcelRepository;
 import com.swiftdrop.deliveryservice.core.ParcelStatus;
+import com.swiftdrop.deliveryservice.query.dto.MerchantOrderSummary;
+import com.swiftdrop.deliveryservice.query.dto.ParcelDetailResponse;
+import com.swiftdrop.deliveryservice.query.dto.ParcelStatusGroup;
+import com.swiftdrop.deliveryservice.query.service.DefaultParcelQueryService;
+import com.swiftdrop.deliveryservice.query.service.MerchantOrderQueryService;
 import com.swiftdrop.deliveryservice.status.StatusHistory;
 import com.swiftdrop.deliveryservice.status.StatusHistoryRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,6 +19,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
@@ -22,9 +29,12 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -52,11 +62,73 @@ class ParcelReadPersistencePostgresIT {
     @Autowired
     private DeliveryAssignmentRepository assignmentRepository;
 
+    @Autowired
+    private DefaultParcelQueryService parcelQueryService;
+
     @BeforeEach
     void cleanUp() {
         assignmentRepository.deleteAll();
         historyRepository.deleteAll();
         parcelRepository.deleteAll();
+    }
+
+    @Test
+    void statusGroupsFilterAuthorizedRowsBeforeCountingAndPaging() {
+        String customer = "fixture-customer";
+        UUID merchantId = UUID.randomUUID();
+        Instant cutoff = Instant.parse("2026-10-25T13:10:00Z");
+        UUID firstCompleted = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        UUID secondCompleted = UUID.fromString("00000000-0000-4000-8000-000000000002");
+        Parcel ownDelivered = makeParcel(firstCompleted, "DEL101", customer, null, ParcelStatus.DELIVERED, cutoff);
+        Parcel ownFailed = makeParcel(secondCompleted, "DEL102", customer, null, ParcelStatus.FAILED, cutoff);
+        Parcel ownActive = makeParcel(UUID.randomUUID(), "ACT100", customer, null, ParcelStatus.CREATED, cutoff.plusSeconds(10));
+        Parcel ownBusiness = makeParcel(UUID.randomUUID(), "BUS101", "merchant-colleague", merchantId, ParcelStatus.DELIVERED, cutoff.plusSeconds(20));
+        Parcel unrelated = makeParcel(UUID.randomUUID(), "OTH101", "other-sender", UUID.randomUUID(), ParcelStatus.DELIVERED, cutoff.plusSeconds(30));
+        parcelRepository.saveAllAndFlush(List.of(unrelated, ownBusiness, ownDelivered, ownFailed, ownActive));
+
+        Jwt customerToken = Jwt.withTokenValue("fixture").header("alg", "RS256").subject(customer)
+                .claim("roles", List.of("CUSTOMER")).build();
+        PageRequest first = PageRequest.of(0, 1);
+        PageRequest second = PageRequest.of(1, 1);
+        var unfiltered = parcelQueryService.listParcelsForCaller(customerToken, first);
+        assertThat(unfiltered.totalElements()).isEqualTo(3);
+        assertThat(unfiltered.items()).extracting(ParcelDetailResponse::parcelId).containsExactly(ownActive.getParcelId());
+
+        var completed = parcelQueryService.listParcelsForCaller(customerToken, first, ParcelStatusGroup.COMPLETED);
+        assertThat(completed.totalElements()).isEqualTo(2);
+        assertThat(completed.totalPages()).isEqualTo(2);
+        assertThat(completed.hasNext()).isTrue();
+        assertThat(completed.items()).extracting(ParcelDetailResponse::parcelId).containsExactly(secondCompleted);
+        var last = parcelQueryService.listParcelsForCaller(customerToken, second, ParcelStatusGroup.COMPLETED);
+        assertThat(last.items()).extracting(ParcelDetailResponse::parcelId).containsExactly(firstCompleted);
+        assertThat(last.hasNext()).isFalse();
+
+        var active = parcelQueryService.listParcelsForCaller(customerToken, first, ParcelStatusGroup.ACTIVE);
+        assertThat(active.totalElements()).isEqualTo(1);
+        assertThat(active.items()).extracting(ParcelDetailResponse::parcelId).containsExactly(ownActive.getParcelId());
+        assertThat(parcelQueryService.listParcelsForCaller(customerToken, second, ParcelStatusGroup.ACTIVE).items())
+                .isEmpty();
+
+        Jwt merchantToken = Jwt.withTokenValue("mixed-fixture").header("alg", "RS256").subject(customer)
+                .claim("roles", List.of("CUSTOMER", "MERCHANT")).claim("merchant_id", merchantId.toString()).build();
+        var mixed = parcelQueryService.listParcelsForCaller(merchantToken, PageRequest.of(0, 3), ParcelStatusGroup.COMPLETED);
+        assertThat(mixed.totalElements()).isEqualTo(3);
+        assertThat(mixed.items()).extracting(ParcelDetailResponse::parcelId)
+                .containsExactly(ownBusiness.getParcelId(), secondCompleted, firstCompleted);
+        Jwt stranger = Jwt.withTokenValue("stranger").header("alg", "RS256").subject("no-parcels")
+                .claim("roles", List.of("CUSTOMER")).build();
+        var empty = parcelQueryService.listParcelsForCaller(stranger, first, ParcelStatusGroup.COMPLETED);
+        assertThat(empty.items()).isEmpty();
+        assertThat(empty.totalElements()).isZero();
+    }
+
+    private Parcel makeParcel(UUID id, String reference, String sender, UUID merchant, ParcelStatus status, Instant createdAt) {
+        Parcel parcel = new Parcel(id, "SWD-20261025-" + reference, sender, UUID.randomUUID(), UUID.randomUUID(),
+                "RATE-V1", 250000L, "LKR", new BigDecimal("1.500"));
+        parcel.setMerchantId(merchant);
+        parcel.setStatus(status);
+        parcel.setCreatedAt(createdAt);
+        return parcel;
     }
 
     @Test
@@ -162,5 +234,54 @@ class ParcelReadPersistencePostgresIT {
         );
         assertThat(courier2Page.getTotalElements()).isEqualTo(1);
         assertThat(courier2Page.getContent().get(0).getParcelId()).isEqualTo(p3);
+    }
+
+    @Test
+    void merchantSearchCountsOnlyTheVerifiedBusinessBeforePaging() {
+        UUID merchant = UUID.randomUUID();
+        UUID anotherMerchant = UUID.randomUUID();
+        Instant earlier = Instant.parse("2026-10-25T00:00:00Z");
+        UUID orderId = UUID.fromString("ab215abe-9000-4000-8000-000100000001");
+        UUID newerId = UUID.fromString("ab215abe-9000-4000-8000-000100000002");
+        Parcel matching = buildMerchantOrder(orderId, "MATCH1", merchant, ParcelStatus.DELIVERED, earlier);
+        Parcel newer = buildMerchantOrder(newerId, "OTHER1", merchant, ParcelStatus.IN_TRANSIT, earlier.plusSeconds(60));
+        Parcel personal = buildMerchantOrder(UUID.randomUUID(), "MATCH2", null, ParcelStatus.DELIVERED, earlier.plusSeconds(120));
+        Parcel otherTenant = buildMerchantOrder(UUID.randomUUID(), "MATCH3", anotherMerchant, ParcelStatus.DELIVERED, earlier.plusSeconds(180));
+        parcelRepository.saveAllAndFlush(List.of(matching, newer, personal, otherTenant));
+
+        MerchantOrderQueryService orders = new MerchantOrderQueryService(
+                subject -> "merchant-fixture".equals(subject) ? Optional.of(merchant) : Optional.empty(), parcelRepository);
+        Jwt token = Jwt.withTokenValue("merchant-fixture").header("alg", "RS256").subject("merchant-fixture")
+                .claim("roles", List.of("CUSTOMER", "MERCHANT")).claim("merchant_id", anotherMerchant.toString()).build();
+
+        var unfiltered = orders.listOrders(token, 0, 1, "", "ALL");
+        assertThat(unfiltered.items()).extracting(MerchantOrderSummary::parcelId).containsExactly(newerId);
+        assertThat(unfiltered.totalElements()).isEqualTo(2);
+        assertThat(unfiltered.hasNext()).isTrue();
+        var filtered = orders.listOrders(token, 0, 1, "mATch", "DELIVERED");
+        assertThat(filtered.items()).extracting(MerchantOrderSummary::parcelId).containsExactly(orderId);
+        assertThat(filtered.totalElements()).isEqualTo(1);
+        assertThat(filtered.hasNext()).isFalse();
+
+        assertThat(orders.listOrders(token, 0, 10, "AB215ABE", "ALL").totalElements()).isEqualTo(2);
+        assertThat(orders.listOrders(token, 0, 10, "%", "ALL").totalElements()).isZero();
+        assertThat(orders.listOrders(token, 0, 1, "", "ACTIVE").items())
+                .extracting(MerchantOrderSummary::parcelId).containsExactly(newerId);
+        assertThat(orders.listOrders(token, 1, 1, "", "ALL").items())
+                .extracting(MerchantOrderSummary::parcelId).containsExactly(orderId);
+
+        Jwt ineligible = Jwt.withTokenValue("ineligible").header("alg", "RS256").subject("other-merchant")
+                .claim("roles", List.of("MERCHANT")).claim("merchant_id", merchant.toString()).build();
+        assertThatThrownBy(() -> orders.listOrders(ineligible, 0, 10, "", "ALL"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, error -> assertThat(error.getStatusCode().value()).isEqualTo(403));
+    }
+
+    private Parcel buildMerchantOrder(UUID id, String reference, UUID merchant, ParcelStatus status, Instant createdAt) {
+        Parcel parcel = new Parcel(id, "SWD-20261025-" + reference, "merchant-fixture",
+                UUID.randomUUID(), UUID.randomUUID(), "RATE-V1", 250000L, "LKR", new BigDecimal("1.500"));
+        parcel.setMerchantId(merchant);
+        parcel.setStatus(status);
+        parcel.setCreatedAt(createdAt);
+        return parcel;
     }
 }

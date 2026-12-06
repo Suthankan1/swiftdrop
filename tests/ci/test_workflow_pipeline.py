@@ -5,8 +5,11 @@ concurrency semantics, and failure-injection handling.
 """
 
 import json
+import os
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 import yaml
@@ -91,6 +94,23 @@ class TestWorkflowPipeline(unittest.TestCase):
             self.assertIsInstance(data, dict, f"Workflow {wf.name} did not parse as dictionary")
             self.assertIn("name", data)
             self.assertIn("jobs", data)
+
+    def test_secret_scans_require_the_effective_policy_check(self):
+        for workflow in (CI_WORKFLOW, SECURITY_WORKFLOW):
+            with self.subTest(workflow=workflow.name):
+                job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["secret-scanning"]
+                self.assertEqual(job["env"]["GITLEAKS_CONFIG"], ".gitleaks.toml")
+                steps = job["steps"]
+                scanner, = (i for i, step in enumerate(steps)
+                            if step.get("uses", "").startswith("gitleaks/gitleaks-action@"))
+                check, = (i for i, step in enumerate(steps)
+                          if step.get("run") == "python3 tests/ci/check_gitleaks_policy.py")
+                self.assertGreater(check, scanner)
+                for step in (steps[scanner], steps[check]):
+                    self.assertNotIn("if", step)
+                    self.assertNotIn("continue-on-error", step)
+                    self.assertNotIn("GITLEAKS_CONFIG", step.get("env", {}))
+                self.assertNotIn("continue-on-error", job)
 
     def test_ci_workflow_concurrency_policy(self):
         """Verifies safe concurrency rules: cancel obsolete PRs without cancelling test push publication."""
@@ -334,6 +354,33 @@ class TestWorkflowPipeline(unittest.TestCase):
         self.assertNotIn("volume prune", text)
         self.assertNotIn("down -v", text)
         self.assertLess(text.index("docker image prune"), text.index("check_disk_space.py"))
+
+
+
+@unittest.skipUnless(shutil.which("gitleaks"), "requires the Gitleaks binary")
+class TestEffectiveGitleaksPolicy(unittest.TestCase):
+    def run_policy_check(self, config: Path):
+        return subprocess.run(
+            [sys.executable, str(REPO_ROOT / "tests/ci/check_gitleaks_policy.py")],
+            cwd=REPO_ROOT,
+            env={**os.environ, "GITLEAKS_CONFIG": str(config)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_production_config_detects_the_synthetic_control(self):
+        result = self.run_policy_check(REPO_ROOT / ".gitleaks.toml")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("clean control passed, synthetic match detected", result.stdout)
+
+    def test_empty_config_fails_the_required_detector_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "empty.toml"
+            config.write_text('[extend]\nuseDefault = false\n', encoding="utf-8")
+            result = self.run_policy_check(config)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not run required detector generic-api-key", result.stderr)
 
 
 if __name__ == "__main__":

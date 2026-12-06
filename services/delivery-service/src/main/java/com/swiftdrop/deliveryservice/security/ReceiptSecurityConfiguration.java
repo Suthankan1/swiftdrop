@@ -56,6 +56,7 @@ public class ReceiptSecurityConfiguration {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/tracking", "/api/v1/tracking/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/merchant/parcels").hasRole("MERCHANT")
                         .requestMatchers(HttpMethod.POST, "/api/v1/merchant/parcels").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/parcels/*/receipt").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/parcels/*/events").authenticated()
@@ -63,6 +64,7 @@ public class ReceiptSecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/v1/parcels/*/proof").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/parcels/*/proof", "/api/v1/parcels/*/proof/**").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/v1/assignments", "/api/v1/assignments/**").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/assignments/workload").hasAnyRole("DISPATCHER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/assignments", "/api/v1/assignments/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/parcels", "/api/v1/parcels/*", "/api/v1/parcels/*/history", "/api/v1/parcels/courier-history/*").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/v1/parcels").hasAnyRole("CUSTOMER", "MERCHANT", "ADMIN")

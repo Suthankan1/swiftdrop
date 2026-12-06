@@ -4,7 +4,7 @@
 title = "SwiftDrop Gitleaks Configuration"
 
 [extend]
-# Extends standard default Gitleaks detection rules
+useDefault = true
 
 [allowlist]
 description = "Global allowlist for synthetic test fixtures and documentation examples"

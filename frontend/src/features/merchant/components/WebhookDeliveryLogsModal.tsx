@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMerchantDialog } from './useMerchantDialog'
 import type {
   WebhookDeliveryItem,
@@ -11,7 +11,21 @@ import { Button } from '../../../components/ui/Button'
 interface WebhookDeliveryLogsModalProps {
   subscription: WebhookSubscription
   onClose: () => void
-  fetchDeliveries: (subscriptionId: string, signal?: AbortSignal) => Promise<WebhookDeliveryLogListResponse>
+  fetchDeliveries: (subscriptionId: string, page: number, size: number, signal?: AbortSignal) => Promise<WebhookDeliveryLogListResponse>
+}
+
+const deliveryPageSize = 20
+
+function lastAttemptLabel(item: WebhookDeliveryItem) {
+  // Older responses substitute the job creation time when no attempt exists.
+  const timestamp = item.latestAttemptAt === undefined && item.attemptCount > 0
+    ? item.lastAttemptAt
+    : item.latestAttemptAt
+  if (timestamp == null) return 'Not attempted'
+  const attempt = new Date(timestamp)
+  return Number.isNaN(attempt.getTime())
+    ? timestamp
+    : attempt.toLocaleString('en-GB', { timeZone: 'UTC' })
 }
 
 export function WebhookDeliveryLogsModal({
@@ -22,8 +36,14 @@ export function WebhookDeliveryLogsModal({
   const dialog = useMerchantDialog(true, onClose)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [deliveries, setDeliveries] = useState<WebhookDeliveryItem[]>([])
+  const [result, setResult] = useState<WebhookDeliveryLogListResponse>({ totalElements: 0, deliveries: [] })
+  const [page, setPage] = useState(0)
   const [attempt, setAttempt] = useState(0)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const { deliveries, totalElements } = result
+  const totalPages = Math.max(1, Math.ceil(totalElements / deliveryPageSize))
+  const hasPrevious = page > 0
+  const hasNext = page + 1 < totalPages
 
   useEffect(() => {
     let active = true
@@ -33,17 +53,21 @@ export function WebhookDeliveryLogsModal({
       setLoading(true)
       setError(null)
       try {
-        const response = await fetchDeliveries(subscription.subscriptionId, controller.signal)
-        if (active) {
-          setDeliveries(response.deliveries)
+        const response = await fetchDeliveries(subscription.subscriptionId, page, deliveryPageSize, controller.signal)
+        if (!active) return
+
+        const lastPage = Math.max(0, Math.ceil(response.totalElements / deliveryPageSize) - 1)
+        if (page > lastPage) {
+          setPage(lastPage)
+          return
         }
+        setResult(response)
       } catch {
         if (active) {
           setError('Delivery logs could not be retrieved. Please retry.')
         }
-      } finally {
-        if (active) setLoading(false)
       }
+      if (active) setLoading(false)
     }
 
     void loadLogs()
@@ -52,7 +76,20 @@ export function WebhookDeliveryLogsModal({
       active = false
       controller.abort()
     }
-  }, [subscription.subscriptionId, fetchDeliveries, attempt])
+  }, [subscription.subscriptionId, fetchDeliveries, page, attempt])
+
+  function goToPage(nextPage: number) {
+    if (loading || nextPage < 0 || nextPage >= totalPages) return
+    setLoading(true)
+    setPage(nextPage)
+  }
+
+  function retryLoading() {
+    if (loading) return
+    headingRef.current?.focus()
+    setLoading(true)
+    setAttempt(value => value + 1)
+  }
 
   function getStatusPillClass(status: WebhookDeliveryStatus) {
     switch (status) {
@@ -84,7 +121,7 @@ export function WebhookDeliveryLogsModal({
         <div className="modal-header">
           <div>
             <span className="badge">Audit Trail</span>
-            <h3 id="delivery-logs-title" className="section-heading">Webhook Delivery Logs</h3>
+            <h3 id="delivery-logs-title" className="section-heading" ref={headingRef} tabIndex={-1}>Webhook Delivery Logs</h3>
           </div>
           <button
             type="button"
@@ -113,7 +150,7 @@ export function WebhookDeliveryLogsModal({
             <Button
               variant="secondary"
               disabled={loading}
-              onClick={() => { if (!loading) setAttempt(value => value + 1) }}
+              onClick={retryLoading}
             >
               Retry Loading
             </Button>
@@ -144,7 +181,6 @@ export function WebhookDeliveryLogsModal({
               </thead>
               <tbody>
                 {deliveries.map((item) => {
-                  const attemptDate = new Date(item.lastAttemptAt)
                   return (
                     <tr key={item.deliveryId}>
                       <td>
@@ -165,11 +201,7 @@ export function WebhookDeliveryLogsModal({
                           <span className="muted">—</span>
                         )}
                       </td>
-                      <td>
-                        {Number.isNaN(attemptDate.getTime())
-                          ? item.lastAttemptAt
-                          : attemptDate.toLocaleString('en-GB', { timeZone: 'UTC' })}
-                      </td>
+                      <td>{lastAttemptLabel(item)}</td>
                       <td>
                         {item.errorSummary ? (
                           <span className="log-error-text">{item.errorSummary}</span>
@@ -185,9 +217,25 @@ export function WebhookDeliveryLogsModal({
           </div>
         )}
 
+        {totalPages > 1 && (
+          <nav className="pagination-controls-row" aria-label="Webhook delivery history pagination">
+            <span className="pagination-info muted" aria-live="polite">
+              Page {page + 1} of {totalPages} · {totalElements} records
+            </span>
+            <div className="pagination-buttons">
+              <Button variant="secondary" size="sm" aria-disabled={!hasPrevious || loading} onClick={() => goToPage(page - 1)}>
+                Previous page
+              </Button>
+              <Button variant="secondary" size="sm" aria-disabled={!hasNext || loading} onClick={() => goToPage(page + 1)}>
+                Next page
+              </Button>
+            </div>
+          </nav>
+        )}
+
         <div className="logs-security-footer">
           <p className="muted">
-            <em>Privacy Note:</em> Response contents are private. The log shows the outcome of each delivery attempt.
+            <em>Privacy Note:</em> Response contents are private. The log shows queued jobs and the latest delivery outcome.
           </p>
           <Button variant="secondary" onClick={onClose}>
             Close

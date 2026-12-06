@@ -25,6 +25,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.swiftdrop.communicationsservice.webhook.WebhookEventFixtures.storeValidSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -97,6 +98,9 @@ class WebhookDeliverySchedulerTest {
         when(attemptRepository.save(any(WebhookAttempt.class))).thenAnswer(inv -> inv.getArgument(0));
         when(deliveryRepository.save(any(WebhookDelivery.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        when(deliveryRepository.existsByDeliveryIdAndStatusAndLeaseToken(
+                any(), eq(WebhookDeliveryStatus.PROCESSING), any())).thenReturn(true);
+
         scheduler = new WebhookDeliveryScheduler(
                 deliveryRepository,
                 executionService,
@@ -116,11 +120,14 @@ class WebhookDeliverySchedulerTest {
         );
         delivery.setStatus(WebhookDeliveryStatus.PENDING);
         delivery.setNextAttemptAt(testNow.minusSeconds(10));
+        storeValidSnapshot(delivery);
 
         when(deliveryRepository.findDueDeliveries(eq(WebhookDeliveryStatus.PENDING), eq(testNow), any(Pageable.class)))
                 .thenReturn(List.of(delivery));
-        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), eq(testNow), any()))
+        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), eq(testNow), any(), any()))
                 .thenReturn(1); // Lease acquired!
+        when(deliveryRepository.lockClaimedDelivery(eq(deliveryId), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(delivery));
 
         WebhookSubscription subscription = new WebhookSubscription(
                 subscriptionId, delivery.getMerchantId(), "https://merchant.example.com/webhook",
@@ -135,7 +142,7 @@ class WebhookDeliverySchedulerTest {
         int executed = scheduler.schedulePendingDeliveries();
 
         assertThat(executed).isEqualTo(1);
-        verify(deliveryRepository).claimDeliveryWithLease(eq(deliveryId), any(), any(), eq(testNow), any());
+        verify(deliveryRepository).claimDeliveryWithLease(eq(deliveryId), any(), any(), eq(testNow), any(), any());
         verify(httpClient).send(any(WebhookHttpRequest.class));
         verify(attemptRepository).save(any(WebhookAttempt.class));
     }
@@ -156,7 +163,7 @@ class WebhookDeliverySchedulerTest {
                 .thenReturn(List.of(delivery));
 
         // Worker 2 attempts atomic claim, but Worker 1 already updated row -> returns 0
-        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), eq(testNow), any()))
+        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), eq(testNow), any(), any()))
                 .thenReturn(0);
 
         int executed = scheduler.schedulePendingDeliveries();
@@ -199,16 +206,20 @@ class WebhookDeliverySchedulerTest {
 
         WebhookDelivery d1 = new WebhookDelivery(id1, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, "d1");
         WebhookDelivery d2 = new WebhookDelivery(id2, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, "d2");
+        storeValidSnapshot(d1);
+        storeValidSnapshot(d2);
 
         when(deliveryRepository.findDueDeliveries(eq(WebhookDeliveryStatus.PENDING), eq(testNow), any(Pageable.class)))
                 .thenReturn(List.of(d1, d2));
 
         // d1 claim succeeds, but subscription lookup throws unexpected RuntimeException
-        when(deliveryRepository.claimDeliveryWithLease(eq(id1), any(), any(), eq(testNow), any())).thenReturn(1);
+        when(deliveryRepository.claimDeliveryWithLease(eq(id1), any(), any(), eq(testNow), any(), any())).thenReturn(1);
         when(subscriptionRepository.findById(d1.getSubscriptionId())).thenThrow(new RuntimeException("Transient DB issue"));
 
         // d2 claim succeeds and completes
-        when(deliveryRepository.claimDeliveryWithLease(eq(id2), any(), any(), eq(testNow), any())).thenReturn(1);
+        when(deliveryRepository.lockClaimedDelivery(eq(id2), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(d2));
+        when(deliveryRepository.claimDeliveryWithLease(eq(id2), any(), any(), eq(testNow), any(), any())).thenReturn(1);
         WebhookSubscription sub2 = new WebhookSubscription(d2.getSubscriptionId(), d2.getMerchantId(), "https://merchant.example.com/ok", "parcel.status.changed.v1", "enc:v1:iv:sec");
         when(subscriptionRepository.findById(d2.getSubscriptionId())).thenReturn(Optional.of(sub2));
         when(secretService.decryptSecret("enc:v1:iv:sec")).thenReturn("swd_whsec_sec2");
@@ -223,24 +234,16 @@ class WebhookDeliverySchedulerTest {
     @Test
     @DisplayName("6. Recovers jobs stuck in PROCESSING status beyond lease timeout")
     void recoverStalledDeliveries_RecoversStuckProcessingJobs() {
-        UUID deliveryId = UUID.randomUUID();
-        WebhookDelivery stuckDelivery = new WebhookDelivery(
-                deliveryId, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), 1, "digest"
-        );
-        stuckDelivery.setStatus(WebhookDeliveryStatus.PROCESSING);
-        stuckDelivery.setUpdatedAt(testNow.minus(Duration.ofMinutes(10)));
-
-        when(deliveryRepository.findByStatusAndUpdatedAtLessThanEqual(
-                eq(WebhookDeliveryStatus.PROCESSING), any(Instant.class)))
-                .thenReturn(List.of(stuckDelivery));
+        when(deliveryRepository.recoverExpiredLeases(
+                WebhookDeliveryStatus.PENDING, WebhookDeliveryStatus.PROCESSING,
+                testNow, testNow.minusSeconds(300))).thenReturn(1);
 
         int recovered = scheduler.recoverStalledDeliveries();
 
         assertThat(recovered).isEqualTo(1);
-        assertThat(stuckDelivery.getStatus()).isEqualTo(WebhookDeliveryStatus.PENDING);
-        assertThat(stuckDelivery.getNextAttemptAt()).isEqualTo(testNow);
-        verify(deliveryRepository).save(stuckDelivery);
+        verify(deliveryRepository).recoverExpiredLeases(
+                WebhookDeliveryStatus.PENDING, WebhookDeliveryStatus.PROCESSING,
+                testNow, testNow.minusSeconds(300));
     }
 
     @Test
@@ -251,7 +254,7 @@ class WebhookDeliverySchedulerTest {
         int recovered = scheduler.recoverStalledDeliveries();
 
         assertThat(recovered).isEqualTo(0);
-        verify(deliveryRepository, never()).findByStatusAndUpdatedAtLessThanEqual(any(), any());
+        verify(deliveryRepository, never()).recoverExpiredLeases(any(), any(), any(), any());
     }
 
     @Test
@@ -306,7 +309,10 @@ class WebhookDeliverySchedulerTest {
         inactiveSub.setActive(false);
 
         when(subscriptionRepository.findById(subscriptionId)).thenReturn(Optional.of(inactiveSub));
+        when(deliveryRepository.lockClaimedDelivery(eq(deliveryId), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(delivery));
 
+        when(deliveryRepository.claimDelivery(eq(deliveryId), any(), any(), any(), any())).thenReturn(1);
         WebhookAttemptResult result = executionService.executeDelivery(delivery);
 
         // Status is terminal FAILED, nextAttemptAt is null
@@ -363,7 +369,10 @@ class WebhookDeliverySchedulerTest {
                 WebhookOutcomeCategory.SERVER_ERROR, false, true, 503, 100, "Service Unavailable", null
         );
 
-        executionService.persistAttemptAndUpdateDelivery(delivery, serverError);
+        UUID leaseToken = UUID.randomUUID();
+        when(deliveryRepository.lockClaimedDelivery(deliveryId, WebhookDeliveryStatus.PROCESSING, leaseToken))
+                .thenReturn(Optional.of(delivery));
+        executionService.persistAttemptAndUpdateDelivery(delivery, leaseToken, serverError);
 
         assertThat(delivery.getAttemptCount()).isEqualTo(5);
         assertThat(delivery.getStatus()).isEqualTo(WebhookDeliveryStatus.EXHAUSTED);
@@ -383,8 +392,11 @@ class WebhookDeliverySchedulerTest {
         pendingDelivery.setStatus(WebhookDeliveryStatus.PENDING);
         // Next attempt was scheduled 30 seconds ago before process crash
         pendingDelivery.setNextAttemptAt(testNow.minusSeconds(30));
+        storeValidSnapshot(pendingDelivery);
 
         // Create a new scheduler instance simulating post-restart application context
+        when(deliveryRepository.lockClaimedDelivery(eq(deliveryId), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(pendingDelivery));
         WebhookDeliveryScheduler restartedScheduler = new WebhookDeliveryScheduler(
                 deliveryRepository,
                 executionService,
@@ -394,7 +406,7 @@ class WebhookDeliverySchedulerTest {
 
         when(deliveryRepository.findDueDeliveries(eq(WebhookDeliveryStatus.PENDING), eq(testNow), any(Pageable.class)))
                 .thenReturn(List.of(pendingDelivery));
-        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), eq(testNow), any()))
+        when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), eq(testNow), any(), any()))
                 .thenReturn(1);
 
         WebhookSubscription subscription = new WebhookSubscription(

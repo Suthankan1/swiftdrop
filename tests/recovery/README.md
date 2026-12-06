@@ -28,12 +28,11 @@ This test suite implements independent application-level consistency assertions 
 - Produces structured JSON and markdown evidence reports.
 
 ### Mode B — Operator-Checkpoint Verification (`--mode operator-checkpoint`)
-- Evaluates live restored databases provided by `@Suthankan1`.
-- Enforces strict safety rules:
-  * Targets **must** have the `_drill_recovery` suffix (`accounts_db_drill_recovery`, `pricing_db_drill_recovery`, `delivery_db_drill_recovery`, `communications_db_drill_recovery`, `keycloak_db_drill_recovery`).
-  * Enforces read-only sessions (`SET TRANSACTION READ ONLY`).
-  * Never modifies, drops, or truncates operational data.
-  * If targets or prerequisites are unconfirmed, fails closed with `BLOCKED — OPERATOR CHECKPOINT NOT VERIFIED` (exit code 2).
+- With `--check-postgres`, runs bounded read-only PostgreSQL checks over operator-configured loopback ports. It validates the connected database name and transaction mode before reporting results.
+- Use the five exact isolated database names. Set `RECOVERY_ACCOUNTS_PORT`, `RECOVERY_PRICING_PORT`, `RECOVERY_DELIVERY_PORT`, `RECOVERY_COMMS_PORT`, and `RECOVERY_KEYCLOAK_PORT` to the corresponding ports bound to `127.0.0.1`. Optional variables with the same prefixes and suffix `_USER` specify a read-only operator role. Otherwise the tool uses the service's database username.
+- Install `psql` and configure local authentication through the PostgreSQL passfile. The report contains counts and sanitized status only.
+- A database violation yields `FAIL` (exit code 1). Missing or unavailable data remains unverified. Even when every database query passes, the full checkpoint yields `BLOCKED` (exit code 2) until independent backup comparison, application validation, Kafka replay, private proof and timing evidence are available.
+- Running without `--check-postgres` records what is missing without attempting a database connection.
 
 ---
 
@@ -46,9 +45,10 @@ python3 tests/recovery/run_recovery_consistency_verification.py --mode offline
 # Run Unit Test Discovery
 python3 -m unittest discover -s tests/recovery -p "test_*.py" -v
 
-# Run Mode B against Operator-Provided Restored Targets
+# Configure the five explicit loopback port variables described above.
+# Run the database portion of Mode B against operator-provided restored targets.
 python3 tests/recovery/run_recovery_consistency_verification.py \
-  --mode operator-checkpoint \
+  --mode operator-checkpoint --check-postgres \
   --accounts-target "accounts_db_drill_recovery" \
   --pricing-target "pricing_db_drill_recovery" \
   --delivery-target "delivery_db_drill_recovery" \
