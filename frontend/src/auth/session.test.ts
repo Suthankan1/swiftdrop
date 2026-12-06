@@ -58,6 +58,7 @@ describe('in-memory Keycloak session', () => {
     expect(session.getState()).toEqual({
       snapshot: { status: 'unauthenticated', subject: null, roles: [] },
       problem: error === 'access_denied' ? 'cancelled' : 'invalid-callback',
+      sessionGeneration: 0,
       logoutStage: 'idle',
     })
     expect(window.location.search).toBe('')
@@ -262,6 +263,7 @@ describe('in-memory Keycloak session', () => {
       expect(session.getState()).toEqual({
         snapshot: { status: 'unauthenticated', subject: null, roles: [] },
         problem: null,
+        sessionGeneration: 1,
         logoutStage: 'idle',
       })
     } finally {

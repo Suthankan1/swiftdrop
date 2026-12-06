@@ -3,6 +3,8 @@ import type { AuthIntegration } from './contracts'
 import type { AuthProblem, AuthSession, LogoutStage } from './session'
 export type AuthContextValue = AuthIntegration & {
   problem: AuthProblem
+  sessionGeneration?: number
+  matchesSession?: AuthSession['matchesSession']
   logoutStage?: LogoutStage
   register: (returnUrl?: string) => Promise<void>
   googleLogin: (returnUrl?: string) => Promise<void>

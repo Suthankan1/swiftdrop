@@ -1,8 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '../../test/adminManagementFixture'
+import { anonymousAuth } from '../../test/authFixture'
+import { AuthContext } from '../../auth/context'
 import { AiDeliveryAssistant } from './AiDeliveryAssistant'
 import { AssistantApiError, keywordOnlyAssistantApi, type AssistantApi } from './assistantApi'
 
@@ -116,6 +118,95 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     reply.resolve({ reply: 'Synthetic reply', toolsUsed: [] })
     await screen.findByText('Synthetic reply')
     expect(close).toHaveFocus()
+  })
+
+  it('cancels the previous account’s request and opens a fresh conversation for the next account', async () => {
+    const user = userEvent.setup()
+    const priorReply = deferred<Awaited<ReturnType<AssistantApi['chat']>>>()
+    const chat = vi.fn<AssistantApi['chat']>()
+      .mockReturnValueOnce(priorReply.promise)
+      .mockResolvedValueOnce({ reply: 'New account reply', toolsUsed: [] })
+    const api = { status: async () => ({ enabled: true }), chat }
+    const view = (subject: string) => (
+      <MemoryRouter>
+        <AuthContext value={{
+          ...anonymousAuth,
+          snapshot: { status: 'authenticated', subject, roles: ['CUSTOMER'] },
+        }}>
+          <AiDeliveryAssistant assistantApi={api} />
+        </AuthContext>
+      </MemoryRouter>
+    )
+    const { rerender } = render(view('first-fixture-account'))
+    await user.click(screen.getByRole('button', { name: 'Open Help Assistant' }))
+    await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
+    await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'First account question{Enter}')
+    expect(chat).toHaveBeenCalledOnce()
+    const signal = chat.mock.calls[0]?.[1]
+
+    rerender(view('second-fixture-account'))
+    expect(signal?.aborted).toBe(true)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Open Help Assistant' }))
+    await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
+    priorReply.resolve({ reply: 'Old account reply', toolsUsed: [] })
+    await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'Second account question{Enter}')
+
+    expect(await screen.findByText('New account reply')).toBeInTheDocument()
+    expect(chat.mock.calls[1]?.[0]).toEqual([{ role: 'user', text: 'Second account question' }])
+    expect(screen.queryByText('First account question')).not.toBeInTheDocument()
+    expect(screen.queryByText('Old account reply')).not.toBeInTheDocument()
+  })
+
+  it('clears an unsent draft when the same subject authenticates in a new session', async () => {
+    const user = userEvent.setup()
+    const view = (sessionGeneration: number) => (
+      <MemoryRouter>
+        <AuthContext value={{
+          ...anonymousAuth,
+          sessionGeneration,
+          snapshot: { status: 'authenticated', subject: 'same-fixture-account', roles: ['CUSTOMER'] },
+        }}>
+          <AiDeliveryAssistant assistantApi={keywordOnlyAssistantApi} initialOpen />
+        </AuthContext>
+      </MemoryRouter>
+    )
+
+    const { rerender } = render(view(0))
+    await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'Unsent private draft')
+    rerender(view(1))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Open Help Assistant' }))
+    expect(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i })).toHaveValue('')
+  })
+
+  it('aborts a keyword lookup on sign-out and leaves the guest conversation empty', async () => {
+    const user = userEvent.setup()
+    const trackingReply = deferred<Response>()
+    mockFetch.mockReturnValueOnce(trackingReply.promise)
+    const account = {
+      ...anonymousAuth,
+      snapshot: { status: 'authenticated', subject: 'keyword-fixture-account', roles: ['CUSTOMER'] },
+    } as const
+    const view = (auth: typeof anonymousAuth) => (
+      <MemoryRouter>
+        <AuthContext value={auth}>
+          <AiDeliveryAssistant assistantApi={keywordOnlyAssistantApi} />
+        </AuthContext>
+      </MemoryRouter>
+    )
+    const { rerender } = render(view(account))
+    await user.click(screen.getByRole('button', { name: 'Open Help Assistant' }))
+    await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'Track SWD-20261026-A1B2C3{Enter}')
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledOnce())
+    const signal = mockFetch.mock.calls[0]?.[1]?.signal
+
+    rerender(view(anonymousAuth))
+    expect(signal?.aborted).toBe(true)
+    await user.click(screen.getByRole('button', { name: 'Open Help Assistant' }))
+    await act(async () => { trackingReply.resolve(Response.json({}, { status: 404 })) })
+    expect(screen.queryByText(/SWD-20261026-A1B2C3/)).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i })).toHaveValue('')
   })
 
   it('executes parcel tracking tool with live backend API call', async () => {
@@ -277,7 +368,9 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
       await user.click(screen.getByRole('button', { name: 'Send' }))
 
       expect(await screen.findByText('Your parcel is in transit to Kandy.')).toBeInTheDocument()
-      expect(chat).toHaveBeenCalledWith([{ role: 'user', text: 'Where is SWD-20261108-ABCD1234?' }])
+      expect(chat).toHaveBeenCalledWith(
+        [{ role: 'user', text: 'Where is SWD-20261108-ABCD1234?' }], expect.any(AbortSignal),
+      )
       expect(mockFetch).not.toHaveBeenCalled() // no direct backend calls from the browser in AI mode
     })
 

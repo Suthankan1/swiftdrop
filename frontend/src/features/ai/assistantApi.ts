@@ -47,10 +47,12 @@ export function trimConversation(turns: AssistantTurn[]): AssistantTurn[] {
 
 export function createAssistantApi({
   getAccessToken,
+  isCurrentSession = () => true,
   gatewayUrl = getApiGatewayUrl(),
   fetch: fetchRequest = (...args) => globalThis.fetch(...args),
 }: {
   getAccessToken?: () => Promise<string | null>
+  isCurrentSession?: () => boolean
   gatewayUrl?: string
   fetch?: typeof globalThis.fetch
 } = {}): AssistantApi {
@@ -84,6 +86,8 @@ export function createAssistantApi({
           return null
         }
       })()
+      signal?.throwIfAborted()
+      if (!isCurrentSession()) throw new AssistantApiError('unavailable', 'The session changed.')
       let response: Response
       try {
         response = await fetchRequest(`${base}/chat`, {

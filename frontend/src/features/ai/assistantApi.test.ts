@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { deferred } from '../../test/adminManagementFixture'
 import { createAssistantApi, MAX_TURNS, trimConversation } from './assistantApi'
 
 const json = (body: unknown, status = 200) =>
@@ -33,6 +34,21 @@ describe('assistantApi', () => {
       const api = createAssistantApi({ gatewayUrl: 'http://gw', fetch: vi.fn().mockResolvedValue(json({}, status)) })
       await expect(api.chat([{ role: 'user', text: 'hi' }])).rejects.toMatchObject({ kind })
     }
+  })
+
+  it('does not send a conversation if the session changes during token acquisition', async () => {
+    const token = deferred<string>()
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    let current = true
+    const api = createAssistantApi({
+      gatewayUrl: 'http://gw', fetch, getAccessToken: () => token.promise, isCurrentSession: () => current,
+    })
+
+    const reply = api.chat([{ role: 'user', text: 'Previous session message' }])
+    current = false
+    token.resolve('synthetic-replacement-token')
+    await expect(reply).rejects.toMatchObject({ kind: 'unavailable' })
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('trims history to the server limits and starts with a user turn', () => {
