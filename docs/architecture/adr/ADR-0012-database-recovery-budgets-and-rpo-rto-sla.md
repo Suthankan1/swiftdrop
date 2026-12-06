@@ -7,7 +7,7 @@
 **Decision Owners:** Suthankan1 (@Suthankan1 — Platform & DevOps Lead), Sinthuha-n (@Sinthuha-n — Application Consistency & QA Lead)  
 **Required Independent Reviewers:** Harithkeshan (@Harithkeshan — Architecture Reviewer), Vibhushan (@Vibhushan-2003 — Security & Quality Reviewer), EricPraveen (@EricPraveen — Release QA Lead)  
 **Related Issues:** Refs [#167](https://github.com/Suthankan1/swiftdrop/issues/167), [#168](https://github.com/Suthankan1/swiftdrop/issues/168), [#170](https://github.com/Suthankan1/swiftdrop/issues/170), [#177](https://github.com/Suthankan1/swiftdrop/issues/177)  
-**Decisions Formalized:** `DEC-DR-01`, `DEC-DR-02`, `DEC-DR-03`, `DEC-DR-04`  
+**Proposed Decisions:** `DEC-DR-01`, `DEC-DR-02`, `DEC-DR-03`, `DEC-DR-04`
 
 ---
 
@@ -24,23 +24,23 @@ In disaster recovery engineering, defining unambiguous, mathematically bounded *
 
 Previously, disaster recovery drills ([#167](https://github.com/Suthankan1/swiftdrop/issues/167), [#168](https://github.com/Suthankan1/swiftdrop/issues/168)) measured baseline restoration times, but these parameters remained categorized as `NOT APPROVED` pending formal team ADR adoption (cataloged as release blocker `BLK-02` in Issue #170).
 
-This Architecture Decision Record formally establishes the binding RPO and RTO service level agreements, backup cadence, and restoration invariants for the SwiftDrop November 10 release.
+This ADR proposes recovery objectives, backup custody and restoration checks for the local k3d profile. Adoption requires both decision owners and independent review.
 
 ---
 
-## 2. Formal Decisions & Service Level Agreements
+## 2. Proposed Recovery Objectives and Checks
 
 ### 2.1 Decision 1: Maximum Recovery Point Objective (RPO) $\le 300$ Seconds (`DEC-DR-01`)
-The team formally adopts a target **Recovery Point Objective (RPO) of 300 seconds (5 minutes)**:
+The proposed **Recovery Point Objective (RPO) is 300 seconds (5 minutes)**.
 - **Scope:** In the event of catastrophic container crash, host power loss, or unrecoverable filesystem corruption, the maximum permissible data loss window across all 5 databases is 300 seconds.
-- **Transactional Outbox Guarantee:** All domain events published to Kafka prior to the 300-second cutoff boundary must exist in `delivery_db.outbox_events` in either `SENT` or `PENDING` status.
+- **Transactional Outbox:** For the selected checkpoint scope, reconcile retained Delivery outbox rows with Kafka and committed parcel history. Broker-acknowledged rows report `PUBLISHED`. An acknowledged event may still have a retryable outbox row when the publisher stopped before recording its checkpoint. Verify replay through the same event ID and keep unresolved rows visible.
 - **Quote-Booking Provenance:** No parcel booking record may exist without its immutable upstream rate-card quote snapshot.
-- **Idempotency Reconciliation:** Upon restoration, the Communications Service inbox deduplication mechanism (`communications_db.inbox_events`) drops any replayed Kafka events with timestamps older than the restored snapshot boundary.
+- **Idempotency Reconciliation:** The Communications inbox (`communications_db.consumed_events`) records consumption by consumer and event ID. Use restored consumption records when verifying replay. Event timestamps alone cannot establish whether a consumer applied a replayed event.
 
 ### 2.2 Decision 2: Maximum Recovery Time Objective (RTO) $\le 240$ Seconds (`DEC-DR-02`)
-The team formally adopts a target **Recovery Time Objective (RTO) of 240 seconds (4 minutes)**:
+The proposed **Recovery Time Objective (RTO) is 240 seconds (4 minutes)**.
 - **Scope:** From the declaration of an emergency outage to full cluster readiness (all 5 databases accepting read/write connections and application health probes returning HTTP 200), total elapsed recovery time must not exceed 240 seconds.
-- **Measured Breakdown on Reference Host (Apple Silicon 10-core, 16 GiB RAM, NVMe SSD):**
+- **Proposed Time Allocation:**
   - Container teardown and clean volume detachment: $\le 30$ seconds.
   - PostgreSQL container initialization: $\le 45$ seconds.
   - Decompression and parallel `pg_restore` across 5 schemas: $\le 90$ seconds.
@@ -50,9 +50,9 @@ The team formally adopts a target **Recovery Time Objective (RTO) of 240 seconds
 
 ### 2.3 Decision 3: Local Storage Backup Custody & Encryption (`DEC-DR-03`)
 In accordance with ADR-0011 ($0 cost policy) and the Terraform State and OIDC Boundary specification:
-- **Storage Root:** `~/.swiftdrop/backups/` located strictly outside the Git repository checkout.
+- **Local Staging:** `~/.swiftdrop/backups/` is outside the repository. Host-loss recovery requires an independently stored encrypted copy and proven restore access on a second host.
 - **POSIX Mode:** Mode `0700` (`drwx------`) on backup directories; mode `0600` on backup archive files.
-- **Encryption at Rest:** macOS FileVault (XTS-AES-128 with 256-bit key) on the host NVMe SSD. Offline long-term archives encrypted with AES-256-GCM.
+- **Encryption at Rest:** Record the encryption and custody that were actually verified. The current PostgreSQL backup tool produces both raw and encrypted archives in the staging directory. The independent encrypted copy and its restore-key custody remain pending adoption.
 - **Zero Cloud Storage:** No Azure Blob Storage accounts, AWS S3 buckets, or third-party paid backup agents are utilized.
 
 ### 2.4 Decision 4: Dual-Mode Verification Cadence (`DEC-DR-04`)
@@ -66,18 +66,16 @@ Disaster recovery readiness is verified via a dual-mode testing framework ([`tes
 
 ### Positive Consequences
 - **Zero Financial Cost ($0.00 USD):** Local snapshot and `pg_dump` automation incurs zero cloud egress, API transaction, or storage fees.
-- **Deterministic Bounds:** RPO $\le 300$s and RTO $\le 240$s provide measurable engineering SLAs for academic demonstration and examiner review.
-- **Data Isolation Preserved:** Each microservice restores exclusively into its dedicated schema, preventing cross-tenant leakage.
+- **Measurable Proposals:** Owners can compare observed recovery times with the proposed thresholds once the measurement boundaries and evidence are agreed.
+- **Data Isolation:** The operator restores each service database into its own isolated drill target and verifies application authorization after recovery.
 
 ### Known Limitations & Mitigations
 - **Single-Machine Host Dependency:** In local hosting, if the host laptop suffers total hardware failure, local backups on that drive would be lost.
-  - *Mitigation:* Team members maintain synchronized Git clones and can bootstrap an identical clean cluster on any secondary machine within 10 minutes using `platform/local/create-cluster.sh`.
+  - *Mitigation:* Use a Git checkout to rebuild software. Restore records from the independently stored PostgreSQL archives, private proof archive and Kafka recovery material. Verify their contents and provenance on a second host.
 
 ---
 
-## 4. Resolution of Blocker BLK-02
+## 4. Release Gate BLK-02
 
-With the formal adoption of this ADR:
-- **Blocker Status:** `RESOLVED` (Subject to independent review sign-offs below).
-- **Target Parameters Approved:** RPO: 300s, RTO: 240s.
+**Status: OPEN.** The owners must approve the applicable profile, measurement boundaries, backup custody and retention. An independent reviewer must witness the isolated restore and record the measured outcome. Use the [release and recovery runbook](../../deployment/N10_P09_RELEASE_AND_RECOVERY_RUNBOOK.md) to assemble the handoff.
 

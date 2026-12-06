@@ -320,6 +320,19 @@ In accordance with strict data protection guidelines:
 
 ## 18. RPO and RTO Measurement & Budget Status
 
+The [local k3d recovery objectives](../architecture/adr/ADR-0012-database-recovery-budgets-and-rpo-rto-sla.md) are proposed. Release acceptance requires the named decision owners and independent review.
+
+| Data class | Restore input | Required custody evidence |
+|---|---|---|
+| Accounts, Pricing, Delivery and Communications | Four verified logical PostgreSQL archives from the selected backup set | Protected independent copy, checksum manifest, approved custodian, restore principal and retention decision |
+| Keycloak | Keycloak PostgreSQL archive and the compatible identity configuration and runtime revision | Independent copy, checksum manifest, operator access and a restored test login |
+| Private proofs | Private MinIO proof archive and object checksum manifest | Independent copy, authorized restore access and content and privacy verification |
+| Kafka | Kafka recovery source and captured topic, partition and consumer-group checkpoints | Independent recovery provenance and a witnessed replay that reconciles `outbox_events` and `consumed_events` |
+
+Keep the independent backup separate from both the active deployment and the local staging disk. Record the backup set ID, capture times per data class and the latest common consistent checkpoint. Keep credentials, keys, raw object content and private records out of the shared evidence.
+
+The measurement helper reports elapsed times from recorded checkpoint, failure, recovery and verification milestones. For the proposed objective, retain the full timeline from outage declaration through application readiness and business verification. Record which data actually survived the cutoff. The example below illustrates helper output only.
+
 Calculated using `./platform/kubernetes/recovery/measure-recovery.sh`:
 
 ```text
