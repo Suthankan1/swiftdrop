@@ -55,7 +55,8 @@ In accordance with [SwiftDrop Architecture Baseline v1.3](../../docs/architectur
 | `GET` | `/api/v1/tracking/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/tracking/**` | Delivery Operations | No (Public, SSE unbuffered) | 10 |
 | `POST` | `/api/v1/merchant/parcels/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/merchant/parcels/**` | Delivery Operations | Yes (`ROLE_MERCHANT` via JWT or `X-API-Key`) | 10 |
 | `POST, GET` | `/api/v1/assignments/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/assignments/**` | Delivery Operations | Yes (`ROLE_COURIER`, `ROLE_DISPATCHER`, `ROLE_ADMIN`) | 10 |
-| `*` | `/api/v1/parcels/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/parcels/**` | Delivery Operations | Yes (Authenticated, SSE unbuffered) | 10 |
+| `GET` | `/api/v1/tracking/{trackingNumber}/events`, `/api/v1/parcels/{parcelId}/events` | `${DELIVERY_SERVICE_URL:http://localhost:8083}` | Delivery Operations | Public tracking is anonymous. Parcel events require authentication. | 5 |
+| `*` | `/api/v1/parcels/**` | `${DELIVERY_SERVICE_URL:http://localhost:8083}/api/v1/parcels/**` | Delivery Operations | Yes (Authenticated) | 10 |
 | `POST` | `/graphql` | `${GRAPHQL_SERVICE_URL:http://localhost:8084}/graphql` | GraphQL Query API | Yes (Authenticated) | 10 |
 | `GET` | `/actuator/health` | Local actuator handler | API Gateway | No (Public) | Local |
 
@@ -67,6 +68,8 @@ Target service URLs are configured via environment variables:
 - `GRAPHQL_SERVICE_URL` (default: `http://localhost:8084`)
 
 ---
+
+Delivery requests use the configured Gateway response timeout (`GATEWAY_RESPONSE_TIMEOUT`, default 5 seconds). An upstream response that does not arrive within that budget returns a sanitized 504. The two exact event-stream GET routes skip this response timeout so Delivery can manage the connection lifetime and heartbeats. The Gateway connection timeout, authentication and SSE limits continue to apply.
 
 ## 4. Keycloak JWT Security & Claims Enforcement
 

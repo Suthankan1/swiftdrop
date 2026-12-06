@@ -17,9 +17,12 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -714,6 +717,81 @@ public class GatewayBusinessRoutesIntegrationTest {
         RecordedRequest req = deliveryServer.takeRequest(3, TimeUnit.SECONDS);
         assertThat(req).isNotNull();
         assertThat(req.getPath()).isEqualTo("/api/v1/tracking/SWD-20261023-A1B2C3/events");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET, /api/v1/tracking/SWD-20261023-A1B2C3, false",
+            "GET, /api/v1/parcels/12345678-1234-1234-1234-123456789abc/history, true",
+            "GET, /api/v1/tracking/SWD-20261023-A1B2C3/events/history, false",
+            "POST, /api/v1/parcels/12345678-1234-1234-1234-123456789abc/events, true"
+    })
+    @DisplayName("Delivery non-stream requests use the response budget even with an SSE Accept header")
+    void deliveryRestUsesResponseTimeout(HttpMethod method, String path, boolean authenticated) throws Exception {
+        deliveryServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                .setBody("{}")
+                .setHeadersDelay(6, TimeUnit.SECONDS));
+
+        var request = webTestClient.method(method).uri(path).accept(MediaType.TEXT_EVENT_STREAM);
+        if (authenticated) {
+            String token = createToken("route-budget-customer", List.of("CUSTOMER"));
+            request.headers(headers -> headers.setBearerAuth(token));
+        }
+
+        request.exchange()
+                .expectStatus().isEqualTo(504)
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody()
+                .jsonPath("$.detail").isEqualTo("Downstream service request timed out.")
+                .jsonPath("$.instance").isEqualTo(path);
+
+        RecordedRequest upstream = deliveryServer.takeRequest(3, TimeUnit.SECONDS);
+        assertThat(upstream).isNotNull();
+        assertThat(upstream.getMethod()).isEqualTo(method.name());
+        assertThat(upstream.getPath()).isEqualTo(path);
+        assertThat(deliveryServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/api/v1/tracking/SWD-20261023-A1B2C3/events, false",
+            "/api/v1/parcels/12345678-1234-1234-1234-123456789abc/events, true"
+    })
+    @DisplayName("Each exact SSE GET can return its first event beyond the ordinary response budget")
+    void exactSseRouteAllowsSlowFirstEvent(String path, boolean authenticated) throws Exception {
+        if (authenticated) {
+            webTestClient.get().uri(path)
+                    .accept(MediaType.TEXT_EVENT_STREAM)
+                    .exchange().expectStatus().isUnauthorized();
+            assertThat(deliveryServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
+        }
+        deliveryServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_EVENT_STREAM_VALUE)
+                .setBody("data: Parcel status changed\n\n")
+                .setHeadersDelay(6, TimeUnit.SECONDS));
+
+        var request = webTestClient.get().uri(path).accept(MediaType.TEXT_EVENT_STREAM);
+        if (authenticated) {
+            String token = createToken("route-budget-customer", List.of("CUSTOMER"));
+            request.headers(headers -> headers.setBearerAuth(token));
+        }
+        FluxExchangeResult<String> result = request.exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+                .returnResult(String.class);
+        StepVerifier.create(result.getResponseBody())
+                .expectNext("Parcel status changed")
+                .expectComplete()
+                .verify(Duration.ofSeconds(3));
+
+        RecordedRequest upstream = deliveryServer.takeRequest(3, TimeUnit.SECONDS);
+        assertThat(upstream).isNotNull();
+        assertThat(upstream.getPath()).isEqualTo(path);
+        assertThat(upstream.getMethod()).isEqualTo("GET");
+        assertThat(upstream.getHeader(HttpHeaders.AUTHORIZATION) != null).isEqualTo(authenticated);
     }
 
     // =========================================================================
