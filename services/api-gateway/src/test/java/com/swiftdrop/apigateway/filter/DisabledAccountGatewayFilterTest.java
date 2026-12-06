@@ -63,6 +63,23 @@ class DisabledAccountGatewayFilterTest {
     }
 
     @Test
+    void expiredAllowCannotReuseACompletedLookupWhileItsResultIsBeingDelivered() {
+        accounts.enqueue(status(false));
+        accounts.enqueue(new MockResponse().setResponseCode(503));
+
+        var decision = filter.decideAccess("reentrant-customer", "fixture-token")
+                .flatMap(first -> {
+                    assertThat(first).isEqualTo(ACTIVE);
+                    now.addAndGet(20_000);
+                    return filter.decideAccess("reentrant-customer", "fixture-token");
+                })
+                .block(Duration.ofSeconds(4));
+
+        assertThat(decision).isEqualTo(UNAVAILABLE);
+        assertThat(accounts.getRequestCount()).isEqualTo(2);
+    }
+
+    @Test
     void expiredDenialSurvivesTimeoutAndReenableRequiresAnActualAllow() {
         accounts.enqueue(status(true));
         assertThat(decide("disabled")).isEqualTo(DISABLED);

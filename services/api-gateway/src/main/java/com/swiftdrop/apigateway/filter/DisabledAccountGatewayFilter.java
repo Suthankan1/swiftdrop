@@ -102,7 +102,8 @@ public class DisabledAccountGatewayFilter implements GlobalFilter, Ordered {
                 return Mono.just(cached.decision());
             }
             return pending.computeIfAbsent(subject, key -> Mono.defer(() -> readAccess(key, tokenValue))
-                    .doFinally(signal -> pending.remove(key))
+                    // Remove the completed lookup before delivering its result to waiting requests.
+                    .doOnTerminate(() -> pending.remove(key))
                     .cache());
         });
     }
