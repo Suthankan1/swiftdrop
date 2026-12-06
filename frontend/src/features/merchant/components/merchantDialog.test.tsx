@@ -14,7 +14,7 @@ afterEach(() => vi.restoreAllMocks())
 describe('merchant dialog feedback and keyboard behavior', () => {
   it('retries logs through the cancellable loader and aborts on close', async () => {
     const user = userEvent.setup()
-    const fetchLogs = vi.fn<(id: string, signal?: AbortSignal) => Promise<{ totalElements: number; deliveries: [] }>>()
+    const fetchLogs = vi.fn<(id: string, page: number, size: number, signal?: AbortSignal) => Promise<{ totalElements: number; deliveries: [] }>>()
       .mockRejectedValueOnce(new Error('internal stack trace'))
       .mockImplementation(() => new Promise(() => {}))
     const view = render(<WebhookDeliveryLogsModal subscription={{
@@ -24,7 +24,9 @@ describe('merchant dialog feedback and keyboard behavior', () => {
     await user.click(await screen.findByRole('button', { name: 'Retry Loading' }))
     expect(fetchLogs).toHaveBeenCalledTimes(2)
     expect(screen.queryByText(/internal stack trace/)).not.toBeInTheDocument()
-    const signal = fetchLogs.mock.calls[1]![1]!
+    expect(fetchLogs.mock.calls[1]?.slice(0, 3)).toEqual(['subscription-fixture', 0, 20])
+    expect(screen.getByRole('heading', { name: 'Webhook Delivery Logs' })).toHaveFocus()
+    const signal = fetchLogs.mock.calls[1]![3]!
     expect(signal.aborted).toBe(false)
     view.unmount()
     expect(signal.aborted).toBe(true)
