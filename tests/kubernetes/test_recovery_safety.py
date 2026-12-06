@@ -81,6 +81,12 @@ case "$*" in
         cat >/dev/null
         if [ "$RESTORE_FIXTURE_OUTCOME" = restore_error ]; then exit 17; fi
         ;;
+    *"FROM pg_catalog.pg_database"*)
+        if [ "$RESTORE_FIXTURE_OUTCOME" = existing_target ]; then
+            case "$*" in *keycloak_db_drill_recovery*) echo 1; exit 0 ;; esac
+        fi
+        echo 0
+        ;;
     *"FROM information_schema.tables"*)
         if [ "$RESTORE_FIXTURE_OUTCOME" = query_error ]; then exit 18; fi
         if [ "$RESTORE_FIXTURE_OUTCOME" = no_tables ]; then
@@ -115,8 +121,18 @@ esac
                 proc, calls = self.run_restore_with_stubbed_cluster(outcome)
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertNotIn("DRILL COMPLETED", proc.stdout)
-                self.assertNotIn("pricing_db_drill_recovery", calls)
+                self.assertNotIn('CREATE DATABASE "pricing_db_drill_recovery"', calls)
                 self.assertIn("accounts_db_drill_recovery", proc.stdout + proc.stderr)
+
+    def test_restore_preserves_an_occupied_target_before_creating_any_database(self):
+        proc, calls = self.run_restore_with_stubbed_cluster("existing_target")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("keycloak_db_drill_recovery", proc.stderr)
+        self.assertIn("Choose an unused suffix", proc.stderr)
+        self.assertEqual(calls.count("FROM pg_catalog.pg_database"), 5)
+        self.assertNotIn("CREATE DATABASE", calls)
+        self.assertNotIn("DROP DATABASE", calls)
+        self.assertNotIn("pg_restore", calls)
 
     def test_restore_copies_all_databases_and_reports_a_database_only_result(self):
         proc, calls = self.run_restore_with_stubbed_cluster("ok")

@@ -264,7 +264,7 @@ Restores strictly into isolated databases (`*_drill_recovery`):
   --keep-target
 ```
 
-The script requires a bounded suffix beginning with an underscore and restores each archive in a single database transaction.
+The script requires a bounded suffix beginning with an underscore and restores each archive in a single database transaction. It checks all five target names and archives before creating a database. If a target is occupied, the operator must select an unused suffix so retained evidence remains available.
 A failed restore or database check stops the drill and leaves the isolated targets available for inspection.
 The successful script result confirms the database restores and table checks. Record the separate application, Kafka and private-proof checks before approving recovery.
 
