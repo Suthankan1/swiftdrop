@@ -11,6 +11,7 @@ import { createPricingApi } from '../customer/api/pricing'
 import type { QuoteResponse, ZoneItem } from '../customer/api/pricingContracts'
 import { formatCurrency, formatDateTime } from '../customer/components/customerUiUtils'
 import { AuthContext } from '../../auth/context'
+import type { AuthSnapshot } from '../../auth/contracts'
 import { AssistantApiError, createAssistantApi, type AssistantApi, type AssistantTurn } from './assistantApi'
 
 export interface AssistantMessage {
@@ -54,7 +55,7 @@ function createErrorMessage(): AssistantMessage {
   }
 }
 
-async function processQuery(query: string): Promise<AssistantMessage> {
+async function processQuery(query: string, signal: AbortSignal): Promise<AssistantMessage> {
   const deliveryClient = createDeliveryApi()
   const pricingClient = createPricingApi()
   const lower = query.toLowerCase()
@@ -79,7 +80,7 @@ async function processQuery(query: string): Promise<AssistantMessage> {
     }
 
     try {
-      const trackingData = await deliveryClient.getTracking(trackingNumber)
+      const trackingData = await deliveryClient.getTracking(trackingNumber, signal)
       return {
         id: `msg-${Date.now()}`,
         sender: 'assistant',
@@ -121,7 +122,7 @@ async function processQuery(query: string): Promise<AssistantMessage> {
         lengthCm: Number(dimensions[1]),
         widthCm: Number(dimensions[2]),
         heightCm: Number(dimensions[3]),
-      })
+      }, signal)
 
       return {
         id: `msg-${Date.now()}`,
@@ -148,7 +149,7 @@ async function processQuery(query: string): Promise<AssistantMessage> {
   // 3. Tool execution: query delivery zones
   if (lower.includes('zone') || lower.includes('coverage') || lower.includes('province') || lower.includes('area')) {
     try {
-      const zoneList = await pricingClient.listZones()
+      const zoneList = await pricingClient.listZones(signal)
       return {
         id: `msg-${Date.now()}`,
         sender: 'assistant',
@@ -229,10 +230,36 @@ interface AssistantProps {
   initialCollapsed?: boolean
 }
 
-export function AiDeliveryAssistant({ assistantApi, onModalChange, initialOpen = false, initialCollapsed }: AssistantProps = {}) {
+function sessionKey(snapshot?: AuthSnapshot, generation = 0) {
+  return JSON.stringify([snapshot?.status ?? 'unauthenticated', snapshot?.subject ?? null, generation])
+}
+
+export function AiDeliveryAssistant(props: AssistantProps = {}) {
+  const auth = useContext(AuthContext)
+  const key = sessionKey(auth?.snapshot, auth?.sessionGeneration)
+  const [opening, setOpening] = useState({ key, active: props.initialOpen })
+  if (opening.key !== key) setOpening({ key, active: false })
+
+  return <AssistantConversation {...props} key={key} initialOpen={opening.key === key && opening.active} />
+}
+
+function AssistantConversation({
+  assistantApi, onModalChange, initialOpen = false, initialCollapsed,
+}: AssistantProps) {
   const auth = useContext(AuthContext)
   const getAccessToken = auth?.getAccessToken
-  const api = useMemo(() => assistantApi ?? createAssistantApi({ getAccessToken }), [assistantApi, getAccessToken])
+  const matchesSession = auth?.matchesSession
+  const status = auth?.snapshot.status ?? 'unauthenticated'
+  const subject = auth?.snapshot.subject ?? null
+  const generation = auth?.sessionGeneration ?? 0
+  const isCurrentSession = useCallback(
+    () => matchesSession?.(status, subject, generation) ?? true,
+    [matchesSession, status, subject, generation],
+  )
+  const api = useMemo(
+    () => assistantApi ?? createAssistantApi({ getAccessToken, isCurrentSession }),
+    [assistantApi, getAccessToken, isCurrentSession],
+  )
   const [mode, setMode] = useState<AssistantMode>('checking')
   const [isOpen, setIsOpen] = useState(initialOpen)
   const [input, setInput] = useState('')
@@ -251,6 +278,7 @@ export function AiDeliveryAssistant({ assistantApi, onModalChange, initialOpen =
   const inputRef = useRef<HTMLInputElement>(null)
   const launcherRef = useRef<HTMLButtonElement>(null)
   const restoreLauncher = useRef(false)
+  const pendingQuestion = useRef<AbortController | null>(null)
   const narrowViewport = useSyncExternalStore(subscribeToModalViewport, isModalViewport, () => false)
   const isModal = isOpen && narrowViewport
   const dismiss = useCallback(() => {
@@ -278,6 +306,10 @@ export function AiDeliveryAssistant({ assistantApi, onModalChange, initialOpen =
   useEffect(() => {
     if (isOpen) messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' })
   }, [isOpen, messages])
+
+  useEffect(() => () => {
+    pendingQuestion.current?.abort()
+  }, [])
 
   useEffect(() => {
     if (!isOpen && restoreLauncher.current) {
@@ -310,7 +342,10 @@ export function AiDeliveryAssistant({ assistantApi, onModalChange, initialOpen =
 
   async function handleSend(textToSend?: string) {
     const query = (textToSend || input).trim()
-    if (!query || isProcessing) return
+    if (!query || pendingQuestion.current || !isCurrentSession()) return
+    const request = new AbortController()
+    pendingQuestion.current = request
+    const canApply = () => !request.signal.aborted && isCurrentSession()
 
     const userMsg = createUserMessage(query)
     setMessages((prev) => [...prev, userMsg])
@@ -323,12 +358,14 @@ export function AiDeliveryAssistant({ assistantApi, onModalChange, initialOpen =
           .filter((msg) => msg.id !== 'msg-welcome')
           .map((msg) => ({ role: msg.sender, text: msg.text }))
         try {
-          const result = await api.chat(turns)
+          const result = await api.chat(turns, request.signal)
+          if (!canApply()) return
           setMessages((prev) => [...prev, {
             id: `msg-${Date.now()}-ai`, sender: 'assistant', text: result.reply, timestamp: getCurrentTimeString(),
           }])
           return
         } catch (error) {
+          if (!canApply()) return
           if (error instanceof AssistantApiError && error.kind === 'busy') {
             setMessages((prev) => [...prev, {
               id: `msg-${Date.now()}-busy`, sender: 'assistant', text: error.message, timestamp: getCurrentTimeString(),
@@ -337,17 +374,20 @@ export function AiDeliveryAssistant({ assistantApi, onModalChange, initialOpen =
           }
           // Not configured or unreachable: answer this question with keyword mode instead of failing.
           if (error instanceof AssistantApiError && error.kind === 'not-configured') setMode('keyword')
-          const fallback = await processQuery(query)
-          setMessages((prev) => [...prev, { ...fallback, text: `(AI unavailable, using keyword mode) ${fallback.text}` }])
+          const fallback = await processQuery(query, request.signal)
+          if (canApply()) {
+            setMessages((prev) => [...prev, { ...fallback, text: `(AI unavailable, using keyword mode) ${fallback.text}` }])
+          }
           return
         }
       }
-      const response = await processQuery(query)
-      setMessages((prev) => [...prev, response])
+      const response = await processQuery(query, request.signal)
+      if (canApply()) setMessages((prev) => [...prev, response])
     } catch {
-      setMessages((prev) => [...prev, createErrorMessage()])
+      if (canApply()) setMessages((prev) => [...prev, createErrorMessage()])
     } finally {
-      setIsProcessing(false)
+      pendingQuestion.current = null
+      if (canApply()) setIsProcessing(false)
     }
   }
 

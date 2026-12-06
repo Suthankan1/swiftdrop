@@ -6,7 +6,7 @@ import { getApiGatewayUrl, getKeycloakUrl, getKeycloakRealm, getKeycloakClientId
 export type AuthProblem = 'cancelled' | 'invalid-callback' | 'provider-unavailable' | 'session-expired' | null
 const roles: readonly SwiftDropRole[] = ['CUSTOMER', 'MERCHANT', 'COURIER', 'DISPATCHER', 'ADMIN']
 const anonymous: AuthSnapshot = { status: 'unauthenticated', subject: null, roles: [] }
-export type SessionState = { snapshot: AuthSnapshot; problem: AuthProblem }
+export type SessionState = { snapshot: AuthSnapshot; problem: AuthProblem; sessionGeneration: number }
 
 export type AuthSyncMessage =
   | {
@@ -34,7 +34,9 @@ export interface OidcConfig {
 
 /** One runtime per browser document: init/code exchange must survive StrictMode remounts. */
 export class AuthSession {
-  private state: SessionState = { snapshot: { status: 'loading', subject: null, roles: [] }, problem: null }
+  private state: SessionState = {
+    snapshot: { status: 'loading', subject: null, roles: [] }, problem: null, sessionGeneration: 0,
+  }
   private listeners = new Set<() => void>()
   private initialization?: Promise<void>
   private refresh?: Promise<boolean>
@@ -72,9 +74,13 @@ export class AuthSession {
     }
   }
   getState = () => this.state
+  matchesSession = (status: AuthSnapshot['status'], subject: string | null, generation: number) =>
+    !this.signingOut && this.generation === generation &&
+    this.state.snapshot.status === status && this.state.snapshot.subject === subject
+
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   private publish(snapshot: AuthSnapshot, problem: AuthProblem = null) {
-    this.state = { snapshot, problem }
+    this.state = { snapshot, problem, sessionGeneration: this.generation }
     this.listeners.forEach((listener) => listener())
   }
   private invalidateSession() {

@@ -19,6 +19,6 @@ export function AuthProvider({ children, session = browserSession() }: { childre
     void session.initialize()
     return unsubscribe
   }, [session, cache])
-  return <AuthContext value={{ ...state, getAccessToken: session.getAccessToken, login: session.login, logout: session.logout,
+  return <AuthContext value={{ ...state, matchesSession: session.matchesSession, getAccessToken: session.getAccessToken, login: session.login, logout: session.logout,
     handleSessionExpiry: session.handleSessionExpiry, register: session.register, googleLogin: session.googleLogin, profileFetch: session.profileFetch }}>{children}</AuthContext>
 }

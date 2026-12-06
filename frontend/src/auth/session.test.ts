@@ -55,7 +55,11 @@ describe('in-memory Keycloak session', () => {
     const { session, client } = fixture(true)
     client.init.mockRejectedValue(new Error('sensitive provider error'))
     await session.initialize()
-    expect(session.getState()).toEqual({ snapshot: { status: 'unauthenticated', subject: null, roles: [] }, problem: error === 'access_denied' ? 'cancelled' : 'invalid-callback' })
+    expect(session.getState()).toEqual({
+      snapshot: { status: 'unauthenticated', subject: null, roles: [] },
+      problem: error === 'access_denied' ? 'cancelled' : 'invalid-callback',
+      sessionGeneration: 0,
+    })
     expect(window.location.search).toBe('')
     expect(client.clearToken).toHaveBeenCalled()
   })
@@ -238,6 +242,7 @@ describe('in-memory Keycloak session', () => {
       expect(session.getState()).toEqual({
         snapshot: { status: 'unauthenticated', subject: null, roles: [] },
         problem: null,
+        sessionGeneration: 1,
       })
     } finally {
       refresh.resolve(false)
