@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from '../../test/adminManagementFixture'
 import { AiDeliveryAssistant } from './AiDeliveryAssistant'
 import { AssistantApiError, keywordOnlyAssistantApi, type AssistantApi } from './assistantApi'
 
@@ -61,6 +62,60 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     expect(screen.getByRole('dialog', { name: /swiftdrop help assistant/i })).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: /swiftdrop help assistant/i })).not.toBeInTheDocument()
+  })
+
+  it('keeps phone focus in the dialog, preserves it on resize and restores the launcher on dismissal', async () => {
+    const user = userEvent.setup()
+    let matches = true
+    const viewport = Object.defineProperty(new EventTarget(), 'matches', { get: () => matches })
+    vi.stubGlobal('matchMedia', () => viewport)
+    renderAssistant()
+
+    const launcher = screen.getByRole('button', { name: /open help assistant/i })
+    await user.click(launcher)
+    const dialog = screen.getByRole('dialog')
+    const close = screen.getByRole('button', { name: 'Dismiss Help Assistant' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog).toHaveFocus()
+    await user.tab()
+    expect(close).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i })).toHaveFocus()
+
+    close.focus()
+    matches = false
+    viewport.dispatchEvent(new Event('change'))
+    await waitFor(() => expect(dialog).toHaveAttribute('aria-modal', 'false'))
+    expect(close).toHaveFocus()
+    matches = true
+    viewport.dispatchEvent(new Event('change'))
+    await waitFor(() => expect(dialog).toHaveAttribute('aria-modal', 'true'))
+    expect(close).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    expect(dialog).not.toBeInTheDocument()
+    expect(launcher).toHaveFocus()
+  })
+
+  it('keeps the focused dismiss button when a pending assistant reply appears', async () => {
+    const user = userEvent.setup()
+    const reply = deferred<Awaited<ReturnType<AssistantApi['chat']>>>()
+    const chat = vi.fn<AssistantApi['chat']>().mockReturnValue(reply.promise)
+    render(
+      <MemoryRouter>
+        <AiDeliveryAssistant assistantApi={{ status: async () => ({ enabled: true }), chat }} />
+      </MemoryRouter>,
+    )
+    await user.click(screen.getByRole('button', { name: /open help assistant/i }))
+    await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
+    await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'Help with tracking{Enter}')
+    expect(chat).toHaveBeenCalledOnce()
+
+    const close = screen.getByRole('button', { name: 'Dismiss Help Assistant' })
+    close.focus()
+    reply.resolve({ reply: 'Synthetic reply', toolsUsed: [] })
+    await screen.findByText('Synthetic reply')
+    expect(close).toHaveFocus()
   })
 
   it('executes parcel tracking tool with live backend API call', async () => {

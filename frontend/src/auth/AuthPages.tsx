@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, Navigate, Outlet, useLocation } from 'react-router'
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from './context'
 import { FeedbackState } from '../components/ui/FeedbackState'
 import { Button } from '../components/ui/Button'
@@ -21,6 +21,7 @@ const messages = {
 export function LoginPage() {
   const auth = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
   const returnTarget = sanitizeRedirectUrl((location.state as { from?: string } | null)?.from)
   const action = new URLSearchParams(location.search).get('start') === 'register' ? 'register' : 'login'
   const attemptedLocation = useRef<string | null>(null)
@@ -94,7 +95,7 @@ export function LoginPage() {
             </div>
           )}
           <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--color-border)' }}>
-            <Button variant="secondary" size="sm" onClick={() => { void auth.logout() }}>Sign out</Button>
+            <Button variant="secondary" size="sm" onClick={() => { void navigate('/logout') }}>Sign out</Button>
           </div>
         </div>
       </div>
@@ -136,17 +137,30 @@ export function CallbackPage() {
 }
 
 export function LogoutPage() {
-  const { logout } = useAuth()
+  const { logout, logoutStage = 'idle' } = useAuth()
   useEffect(() => {
-    void logout()
-  }, [logout])
+    if (logoutStage === 'idle') void logout()
+  }, [logout, logoutStage])
+
+  if (logoutStage === 'provider-unavailable') {
+    return (
+      <div className="page-container">
+        <FeedbackState title="Provider sign-out needs a retry" tone="error"
+          action={<Button onClick={() => { void logout() }}>Retry provider sign-out</Button>}>
+          SwiftDrop cleared local access. Retry to finish signing out with your identity provider.
+        </FeedbackState>
+        <Link to="/login">Return to sign-in</Link>
+      </div>
+    )
+  }
 
   return (
     <div className="page-container">
-      <FeedbackState title="Signed out">
-        You are signed out of SwiftDrop on this device.
+      <FeedbackState title={logoutStage === 'provider-pending' ? 'Signed out locally' : 'Signing out'} tone="loading">
+        {logoutStage === 'provider-pending'
+          ? 'Waiting for the identity provider to finish signing out.'
+          : 'SwiftDrop is clearing your local session.'}
       </FeedbackState>
-      <Link to="/login">Return to sign-in</Link>
     </div>
   )
 }

@@ -13,6 +13,7 @@ import com.swiftdrop.deliveryservice.core.ParcelStatus;
 import com.swiftdrop.deliveryservice.query.dto.PagedResponse;
 import com.swiftdrop.deliveryservice.query.dto.ParcelDetailResponse;
 import com.swiftdrop.deliveryservice.query.dto.ParcelStatusHistoryResponse;
+import com.swiftdrop.deliveryservice.query.dto.ParcelStatusGroup;
 import com.swiftdrop.deliveryservice.query.exception.ParcelAccessDeniedException;
 import com.swiftdrop.deliveryservice.query.service.DefaultParcelQueryService;
 import com.swiftdrop.deliveryservice.security.ReceiptSecurityConfiguration;
@@ -485,6 +486,31 @@ class ParcelQueryControllerSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.statusGroup").doesNotHaveJsonPath());
+    }
+
+    @Test
+    void filteredParcelPageDeclaresItsAppliedGroup() throws Exception {
+        when(queryService.listParcelsForCaller(any(Jwt.class), any(), eq(ParcelStatusGroup.COMPLETED)))
+                .thenReturn(new PagedResponse<>(List.of(sampleDetailResponse()), 0, 20, 1, 1, false, false));
+        String token = issueToken(SENDER_SUB, List.of("CUSTOMER"), null, trustedRsaKey, "swiftdrop-api", null);
+
+        mvc.perform(get("/api/v1/parcels?statusGroup=COMPLETED")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.statusGroup").value("COMPLETED"))
+                .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.totalElements").value(1));
+    }
+
+    @Test
+    void invalidGroupNeverQueriesParcelData() throws Exception {
+        String token = issueToken(SENDER_SUB, List.of("CUSTOMER"), null, trustedRsaKey, "swiftdrop-api", null);
+
+        mvc.perform(get("/api/v1/parcels?statusGroup=unknown")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(queryService);
     }
 }

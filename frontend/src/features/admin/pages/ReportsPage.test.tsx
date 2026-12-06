@@ -68,7 +68,7 @@ describe('report route security', () => {
   it('limits DISPATCHER to server-scoped deliveryStats: no adminDashboard, zone filter or merchant data', async () => {
     const mock = stub({ deliveryStats: ok.deliveryStats })
     render(entry(authenticated(['DISPATCHER']), '/dispatcher/reports'))
-    expect(screen.getByRole('heading', { level: 1, name: 'Daily outcomes' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Daily outcomes' })).toBeInTheDocument()
     expect(await screen.findByText('90.0%')).toBeInTheDocument()
     expect(screen.queryByLabelText(/zone code/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/merchant/i)).not.toBeInTheDocument()
@@ -94,13 +94,13 @@ describe('report route security', () => {
     await waitFor(() => expect(auth.handleSessionExpiry).toHaveBeenCalled())
   })
 
-  it('offers report entries only from the matching role workspace', () => {
+  it('offers report entries only from the matching role workspace', async () => {
     stub(ok)
     const { unmount } = render(entry(authenticated(['ADMIN']), '/admin'))
-    expect(screen.getByRole('link', { name: /view reports/i })).toHaveAttribute('href', '/admin/reports')
+    expect(await screen.findByRole('link', { name: /view reports/i })).toHaveAttribute('href', '/admin/reports')
     unmount()
     render(entry(authenticated(['DISPATCHER']), '/dispatcher'))
-    expect(screen.getByRole('link', { name: /view daily outcomes for your zones/i })).toHaveAttribute('href', '/dispatcher/reports')
+    expect(await screen.findByRole('link', { name: /view daily outcomes for your zones/i })).toHaveAttribute('href', '/dispatcher/reports')
   })
 })
 

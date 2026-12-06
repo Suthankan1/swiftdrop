@@ -1,14 +1,14 @@
 # SwiftDrop AI delivery assistant
 
 A small Spring Boot service that answers delivery questions with **Gemini function calling**. The model never
-sees the database: it can only call four read-only tools, and each tool calls an existing SwiftDrop API the same
+sees the database: it can call four tools, and each tool calls an existing SwiftDrop API the same
 way the user could.
 
 | Tool | Calls | Who |
 | --- | --- | --- |
 | `track_parcel` | Delivery `GET /api/v1/tracking/{trackingNumber}` | anyone |
 | `list_zones` | Pricing `GET /api/v1/zones` | anyone |
-| `get_quote` | Pricing `POST /api/v1/quotes` (Standard or Same Day) | anyone |
+| `get_quote` | Pricing `POST /api/v1/quotes` saves a Standard or Same Day price quote | anyone |
 | `list_my_parcels` | Delivery `GET /api/v1/parcels` with the caller's own bearer token | signed-in users only |
 
 Tool results are reduced before they reach the model: no street addresses, recipient names or phone numbers.
@@ -26,11 +26,13 @@ The assistant cannot book, cancel or change anything.
 ## MCP (Model Context Protocol)
 
 `POST /api/v1/assistant/mcp` speaks MCP over Streamable HTTP (JSON-RPC 2.0, JSON responses; protocol versions
-2025-06-18, 2025-03-26 and 2024-11-05). It exposes the same four read-only tools, so an MCP client such as an IDE or
+2025-06-18, 2025-03-26 and 2024-11-05). It exposes the same four tools, so an MCP client such as an IDE or
 desktop AI app can use SwiftDrop data under the same rules: public tools anonymously, `list_my_parcels` only with the
 user's own `Authorization: Bearer` token. It does not need a Gemini key. Supported methods: `initialize`, `ping`,
 `tools/list`, `tools/call`; notifications get `202 Accepted`. `GET` returns `405` (no server-initiated stream).
 The gateway applies the assistant rate limit to this path too.
+Tool discovery identifies quote creation as an additive write. Each successful call creates a saved quote.
+Tracking, zone listing and the signed-in caller's own parcel list are read-only.
 
 Example client entry (URL-based MCP server):
 

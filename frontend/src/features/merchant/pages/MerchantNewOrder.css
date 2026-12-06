@@ -189,6 +189,11 @@
 }
 
 @media (max-width: 540px) {
-  .new-order-fields { grid-template-columns: minmax(0, 1fr); }
+  .new-order-main,
+  .new-order-fields,
+  .new-order-parcel,
+  .new-order-speed { grid-template-columns: minmax(0, 1fr); }
   .new-order-measurements { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .new-order-grid .button { max-width: 100%; white-space: normal; }
+  .new-order-price strong { overflow-wrap: anywhere; }
 }

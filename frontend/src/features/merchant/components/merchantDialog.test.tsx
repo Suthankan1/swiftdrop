@@ -4,12 +4,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiKeyCreatedModal } from './ApiKeyCreatedModal'
 import { WebhookSecretAlert } from './WebhookSecretAlert'
 import { WebhookDeliveryLogsModal } from './WebhookDeliveryLogsModal'
+import { useMerchantDialog } from './useMerchantDialog'
 
 const fixture = {
   keyId: 'fixture', name: 'Synthetic test key', keyPrefix: 'fixture', plaintextKey: 'synthetic-secret',
   scopes: ['parcels:read'], createdAt: '2026-11-14T00:00:00Z', expiresAt: '2026-11-15T00:00:00Z',
 }
 afterEach(() => vi.restoreAllMocks())
+
+function FocusFixture({ busy, onClose }: { busy: boolean; onClose: () => void }) {
+  const panel = useMerchantDialog(true, onClose, busy)
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Focus fixture" tabIndex={-1} ref={panel}>
+      <button hidden type="button">Hidden action</button>
+      <button disabled={busy} type="button">First action</button>
+      <button disabled={busy} type="button">Last action</button>
+      <button tabIndex={-1} type="button">Programmatic action</button>
+    </div>
+  )
+}
 
 describe('merchant dialog feedback and keyboard behavior', () => {
   it('retries logs through the cancellable loader and aborts on close', async () => {
@@ -62,5 +75,50 @@ describe('merchant dialog feedback and keyboard behavior', () => {
     view.unmount()
     expect(opener).toHaveFocus()
     opener.remove()
+  })
+  it('wraps only visible sequential controls in both directions', () => {
+    render(<FocusFixture busy={false} onClose={vi.fn()} />)
+    const panel = screen.getByRole('dialog')
+    const first = screen.getByRole('button', { name: 'First action' })
+    const last = screen.getByRole('button', { name: 'Last action' })
+
+    fireEvent.keyDown(panel, { key: 'Tab' })
+    expect(first).toHaveFocus()
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(last).toHaveFocus()
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(first).toHaveFocus()
+  })
+  it('preserves focused controls on rerender and returns to the dialog if the busy state removes all tab stops', () => {
+    const oldClose = vi.fn()
+    const close = vi.fn()
+    const view = render(<FocusFixture busy={false} onClose={oldClose} />)
+    const panel = screen.getByRole('dialog')
+    const action = screen.getByRole('button', { name: 'Last action' })
+    action.focus()
+
+    view.rerender(<FocusFixture busy={false} onClose={close} />)
+    expect(action).toHaveFocus()
+    view.rerender(<FocusFixture busy onClose={close} />)
+    action.blur()
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    expect(panel).toHaveFocus()
+    fireEvent.keyDown(panel, { key: 'Escape' })
+    expect(close).not.toHaveBeenCalled()
+
+    view.rerender(<FocusFixture busy={false} onClose={close} />)
+    fireEvent.keyDown(panel, { key: 'Escape' })
+    expect(close).toHaveBeenCalledOnce()
+    expect(oldClose).not.toHaveBeenCalled()
+  })
+  it('leaves focus alone if the opener has been removed', () => {
+    const opener = document.createElement('button')
+    document.body.append(opener)
+    opener.focus()
+    const view = render(<FocusFixture busy={false} onClose={vi.fn()} />)
+    opener.remove()
+    const restore = vi.spyOn(opener, 'focus')
+    view.unmount()
+    expect(restore).not.toHaveBeenCalled()
   })
 })

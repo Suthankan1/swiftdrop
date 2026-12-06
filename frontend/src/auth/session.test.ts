@@ -8,9 +8,16 @@ function fixture(authenticated = false) {
     init: vi.fn().mockResolvedValue(authenticated), updateToken: vi.fn().mockResolvedValue(false),
     login: vi.fn().mockResolvedValue(undefined), register: vi.fn().mockResolvedValue(undefined),
     logout: vi.fn().mockResolvedValue(undefined), clearToken: vi.fn(),
+    onAuthLogout: undefined as (() => void) | undefined,
     isTokenExpired: vi.fn().mockReturnValue(false), hasRealmRole: vi.fn((role: string) => role === 'CUSTOMER'),
   }
   return { client, session: new AuthSession(client as unknown as Keycloak, 'http://localhost:5173') }
+}
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
 }
 beforeEach(() => { window.history.replaceState(null, '', '/'); vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({}))) })
 describe('in-memory Keycloak session', () => {
@@ -48,7 +55,11 @@ describe('in-memory Keycloak session', () => {
     const { session, client } = fixture(true)
     client.init.mockRejectedValue(new Error('sensitive provider error'))
     await session.initialize()
-    expect(session.getState()).toEqual({ snapshot: { status: 'unauthenticated', subject: null, roles: [] }, problem: error === 'access_denied' ? 'cancelled' : 'invalid-callback' })
+    expect(session.getState()).toEqual({
+      snapshot: { status: 'unauthenticated', subject: null, roles: [] },
+      problem: error === 'access_denied' ? 'cancelled' : 'invalid-callback',
+      logoutStage: 'idle',
+    })
     expect(window.location.search).toBe('')
     expect(client.clearToken).toHaveBeenCalled()
   })
@@ -107,6 +118,26 @@ describe('in-memory Keycloak session', () => {
     expect(client.logout).toHaveBeenCalledWith({ redirectUri: 'http://localhost:5173/', logoutMethod: 'POST' })
     expect(session.getState().snapshot.subject).toBeNull()
     expect(await session.getAccessToken()).toBeNull()
+  })
+  it('keeps local access cleared while a provider logout fails and is retried', async () => {
+    const { session, client } = fixture(true)
+    await session.initialize()
+    const blockedLogout = deferred<void>()
+    client.logout.mockReturnValueOnce(blockedLogout.promise).mockResolvedValueOnce(undefined)
+
+    const attempt = session.logout()
+    await vi.waitFor(() => expect(client.logout).toHaveBeenCalledOnce())
+    expect(session.getState().logoutStage).toBe('provider-pending')
+    expect(session.getState().snapshot.status).toBe('unauthenticated')
+    expect(await session.getAccessToken()).toBeNull()
+
+    blockedLogout.reject(new Error('Fixture provider unavailable'))
+    await attempt
+    expect(session.getState().logoutStage).toBe('provider-unavailable')
+    await session.logout()
+    expect(client.logout).toHaveBeenCalledTimes(2)
+    expect(session.getState().logoutStage).toBe('provider-pending')
+    expect(session.getState().snapshot.status).toBe('unauthenticated')
   })
   it('retries a 401 once with a refreshed Bearer and expires on repeated rejection', async () => {
     const { session, client } = fixture(true)
@@ -188,6 +219,100 @@ describe('in-memory Keycloak session', () => {
 
     tab1.destroy()
     tab2.destroy()
+  })
+
+  it('rejects restoration completed after a peer signs out during loading', async () => {
+    const { session, client } = fixture(true)
+    const restore = deferred<boolean>()
+    client.init.mockReturnValue(restore.promise)
+    const peer = new BroadcastChannel('swiftdrop_auth_channel')
+    const peerMessages: unknown[] = []
+    peer.onmessage = event => peerMessages.push(event.data)
+    try {
+      const pending = session.initialize()
+      peer.postMessage({ type: 'AUTH_SYNC_LOGOUT' })
+      await vi.waitFor(() => expect(session.getState().snapshot.status).toBe('unauthenticated'))
+
+      restore.resolve(true)
+      await pending
+      expect(await session.getAccessToken()).toBeNull()
+      expect(session.getState().snapshot.status).toBe('unauthenticated')
+      expect(peerMessages).toEqual([])
+    } finally {
+      restore.resolve(false)
+      peer.close()
+      session.destroy()
+    }
+  })
+
+  it.each(['success', 'failure'])('ignores a stale refresh %s after peer sign-out', async (outcome) => {
+    const { session, client } = fixture(true)
+    const refresh = deferred<boolean>()
+    client.updateToken.mockReturnValue(refresh.promise)
+    const peer = new BroadcastChannel('swiftdrop_auth_channel')
+    try {
+      await session.initialize()
+      const pending = session.getAccessToken()
+      peer.postMessage({ type: 'AUTH_SYNC_LOGOUT' })
+      await vi.waitFor(() => expect(session.getState().snapshot.status).toBe('unauthenticated'))
+
+      if (outcome === 'success') refresh.resolve(true)
+      else refresh.reject(new Error('fixture refresh failed'))
+      expect(await pending).toBeNull()
+      expect(session.getState()).toEqual({
+        snapshot: { status: 'unauthenticated', subject: null, roles: [] },
+        problem: null,
+        logoutStage: 'idle',
+      })
+    } finally {
+      refresh.resolve(false)
+      peer.close()
+      session.destroy()
+    }
+  })
+
+  it('keeps a peer-signed-out tab closed to delayed login messages and allows a new explicit login', async () => {
+    const { session, client } = fixture(false)
+    const peer = new BroadcastChannel('swiftdrop_auth_channel')
+    try {
+      await session.initialize()
+      const counts = client.clearToken.mock.calls.length
+      peer.postMessage({ type: 'AUTH_SYNC_LOGOUT' })
+      await vi.waitFor(() => expect(client.clearToken).toHaveBeenCalledTimes(counts + 1))
+
+      peer.postMessage({ type: 'AUTH_SYNC_LOGOUT' })
+      peer.postMessage({ type: 'AUTH_SYNC_LOGIN', subject: 'old-subject' })
+      await new Promise(resolve => setTimeout(resolve, 30))
+      expect(client.login).not.toHaveBeenCalled()
+      expect(client.clearToken).toHaveBeenCalledTimes(counts + 1)
+
+      await session.login()
+      expect(client.login).toHaveBeenCalledExactlyOnceWith({ redirectUri: 'http://localhost:5173/auth/callback' })
+    } finally {
+      peer.close()
+      session.destroy()
+    }
+  })
+
+  it('does not rebroadcast the adapter logout callback caused by clearing peer credentials', async () => {
+    const { session, client } = fixture(true)
+    const peer = new BroadcastChannel('swiftdrop_auth_channel')
+    const messages: unknown[] = []
+    peer.onmessage = event => messages.push(event.data)
+    try {
+      await session.initialize()
+      await vi.waitFor(() => expect(messages).toHaveLength(1))
+      messages.length = 0
+      client.clearToken.mockImplementationOnce(() => { client.onAuthLogout?.() })
+
+      peer.postMessage({ type: 'AUTH_SYNC_LOGOUT' })
+      await vi.waitFor(() => expect(session.getState().snapshot.status).toBe('unauthenticated'))
+      expect(messages).toEqual([])
+      expect(session.getState().problem).toBeNull()
+    } finally {
+      peer.close()
+      session.destroy()
+    }
   })
 
   it('configures silentCheckSsoFallback: false and 10s message timeout to prevent page reload redirects', async () => {

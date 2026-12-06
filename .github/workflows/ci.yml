@@ -392,6 +392,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    env:
+      GITLEAKS_CONFIG: .gitleaks.toml
 
     steps:
       - name: Checkout repository with full history
@@ -403,7 +405,10 @@ jobs:
         uses: gitleaks/gitleaks-action@bcfb9cce635345aac9996cedc19b2de8e01b894f # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .gitleaks.toml
+
+      # The pinned action adds its installed Gitleaks binary to PATH.
+      - name: Verify effective Gitleaks policy
+        run: python3 tests/ci/check_gitleaks_policy.py
 
   dependency-scanning:
     name: Dependency Vulnerability Scanning

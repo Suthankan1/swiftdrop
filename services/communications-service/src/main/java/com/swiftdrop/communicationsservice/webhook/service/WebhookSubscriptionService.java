@@ -7,6 +7,7 @@ import com.swiftdrop.communicationsservice.webhook.WebhookAttemptRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDelivery;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryStatus;
+import com.swiftdrop.communicationsservice.webhook.WebhookEventSnapshot;
 import com.swiftdrop.communicationsservice.webhook.WebhookReplayAudit;
 import com.swiftdrop.communicationsservice.webhook.WebhookReplayAuditRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscription;
@@ -421,7 +422,9 @@ public class WebhookSubscriptionService {
         Instant lastAttemptAt = latestAttemptAt == null ? createdAt : latestAttemptAt;
         Integer lastHttpStatusCode = latestAttempt.map(WebhookAttempt::getHttpStatusCode).orElse(null);
         Integer lastResponseTimeMs = latestAttempt.map(WebhookAttempt::getResponseTimeMs).orElse(null);
-        String errorSummary = latestAttempt.map(WebhookAttempt::getErrorSummary).orElse(null);
+        String errorSummary = WebhookEventSnapshot.needsRecovery(delivery)
+                ? WebhookEventSnapshot.RECOVERY_REASON
+                : latestAttempt.map(WebhookAttempt::getErrorSummary).orElse(null);
 
         return new WebhookDeliveryItem(
                 delivery.getDeliveryId(),
