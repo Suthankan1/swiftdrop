@@ -109,6 +109,7 @@ public class SecurityConfig {
                         .pathMatchers(HttpMethod.POST, "/graphql").authenticated()
 
                         // Authenticated user profile
+                        .pathMatchers(HttpMethod.PATCH, "/api/v1/users/me").hasRole("CUSTOMER")
                         .pathMatchers("/api/v1/users/me").authenticated()
 
                         // Authenticated parcel details, receipts, and live SSE event streams

@@ -170,6 +170,32 @@ public class GatewayBusinessRoutesIntegrationTest {
         return signedJWT.serialize();
     }
 
+
+    @Test
+    void profilePatchOnlyForwardsCustomerBearerCalls() throws Exception {
+        String path = "/api/v1/users/me";
+        String data = "{\"fullName\":\"Updated Profile\"}";
+        webTestClient.patch().uri(path).contentType(MediaType.APPLICATION_JSON).bodyValue(data)
+                .exchange().expectStatus().isUnauthorized();
+        String staff = createToken("profile-staff", List.of("COURIER"));
+        webTestClient.patch().uri(path).headers(headers -> headers.setBearerAuth(staff))
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(data)
+                .exchange().expectStatus().isForbidden();
+        assertThat(accountsServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
+
+        accountsServer.enqueue(new MockResponse().setResponseCode(200)
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE).setBody("{}"));
+        String customer = createToken("profile-customer", List.of("CUSTOMER"));
+        webTestClient.patch().uri(path).headers(headers -> headers.setBearerAuth(customer))
+                .header("X-Keycloak-Sub", "different-subject").contentType(MediaType.APPLICATION_JSON).bodyValue(data)
+                .exchange().expectStatus().isOk();
+        RecordedRequest upstream = accountsServer.takeRequest(3, TimeUnit.SECONDS);
+        assertThat(upstream).isNotNull();
+        assertThat(upstream.getMethod()).isEqualTo("PATCH");
+        assertThat(upstream.getPath()).isEqualTo(path);
+        assertThat(upstream.getHeader("X-Keycloak-Sub")).isNull();
+    }
+
     // =========================================================================
     // 1. ACCOUNTS & PARTNERS ROUTES
     // =========================================================================

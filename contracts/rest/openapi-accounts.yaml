@@ -83,6 +83,38 @@ paths:
             application/problem+json:
               schema:
                 $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
+    patch:
+      summary: Update the calling customer's name or phone
+      description: Requires a CUSTOMER bearer token and derives the profile identity from that token. Supply a name, a phone number, or both. An empty phone string clears the saved phone number. Email and roles are excluded from this command.
+      operationId: updateCurrentCustomerContactDetails
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              anyOf:
+                - required: [fullName]
+                - required: [phoneNumber]
+              properties:
+                fullName: { type: string, minLength: 1, maxLength: 255 }
+                phoneNumber: { type: string, maxLength: 26 }
+      responses:
+        '200':
+          description: Updated contact details in the authenticated customer's profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUserProfileResponse'
+        '400':
+          description: Missing or invalid contact details
+        '401':
+          description: Missing or invalid JWT bearer token
+        '403':
+          description: Caller lacks the CUSTOMER role
+
 
   /api/v1/merchants:
     post:
