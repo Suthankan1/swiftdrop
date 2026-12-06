@@ -14,6 +14,8 @@ import com.swiftdrop.deliveryservice.status.dto.UpdateStatusRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -95,15 +97,25 @@ class OutboxPersistencePostgresIT {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @Autowired
+    private KafkaOutboxRelay relay;
+
+    @Autowired
+    private OutboxRelayProperties relayProperties;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private UUID parcelId;
     private final String courierSub = "courier-it-outbox";
 
     @BeforeEach
     void setUp() {
-        parcelId = UUID.randomUUID();
+        parcelId = createParcel();
+    }
+
+    private UUID createParcel() {
+        UUID id = UUID.randomUUID();
         Parcel parcel = new Parcel(
-                parcelId,
+                id,
                 "SWD-OUTBOX-" + UUID.randomUUID().toString().substring(0, 8),
                 "sender-customer-1",
                 UUID.randomUUID(),
@@ -114,6 +126,7 @@ class OutboxPersistencePostgresIT {
                 new BigDecimal("1.200")
         );
         parcelRepository.saveAndFlush(parcel);
+        return id;
     }
 
     @Test
@@ -336,4 +349,118 @@ class OutboxPersistencePostgresIT {
         boolean found = reclaimed.stream().anyMatch(e -> e.getEventId().equals(expiredEventId));
         assertThat(found).isTrue();
     }
+
+    @ParameterizedTest(name = "A {0} predecessor and a due {1} successor")
+    @CsvSource({
+            "FAILED, PENDING, false",
+            "FAILED, IN_FLIGHT, false",
+            "FAILED, FAILED, false",
+            "IN_FLIGHT, PENDING, false",
+            "DEAD_LETTER, PENDING, false",
+            "PUBLISHED, PENDING, true"
+    })
+    void claimsOnlyThePublishableVersionOfEachParcel(
+            OutboxStatus predecessorStatus, OutboxStatus successorStatus, boolean expectSuccessor
+    ) {
+        Instant now = Instant.parse("2000-01-01T00:00:00Z");
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        OutboxEvent predecessor = candidate(parcelId, 1L, predecessorStatus, now.plusSeconds(30));
+        OutboxEvent successor = candidate(parcelId, 2L, successorStatus, now.minusSeconds(1));
+        OutboxEvent future = candidate(parcelId, 3L, OutboxStatus.FAILED, now.plusSeconds(30));
+        OutboxEvent unrelated = candidate(createParcel(), 1L, OutboxStatus.PENDING, now.minusSeconds(1));
+        List<OutboxEvent> rows = List.of(predecessor, successor, future, unrelated);
+
+        outboxEventRepository.saveAllAndFlush(rows);
+        try {
+            if (expectSuccessor) {
+                assertThat(claimedIds(tx, now)).containsExactlyInAnyOrder(successor.getEventId(), unrelated.getEventId());
+            } else {
+                assertThat(claimedIds(tx, now)).containsExactly(unrelated.getEventId());
+            }
+
+            if (predecessorStatus == OutboxStatus.DEAD_LETTER) {
+                int requeued = tx.execute(status -> outboxEventRepository.requeueDeadLetters(now));
+                assertThat(requeued).isEqualTo(1);
+                assertThat(claimedIds(tx, now)).containsExactlyInAnyOrder(
+                        predecessor.getEventId(), unrelated.getEventId());
+            }
+
+            predecessor.setStatus(OutboxStatus.PUBLISHED);
+            outboxEventRepository.saveAndFlush(predecessor);
+            assertThat(claimedIds(tx, now)).containsExactlyInAnyOrder(successor.getEventId(), unrelated.getEventId());
+
+            successor.setStatus(OutboxStatus.PUBLISHED);
+            outboxEventRepository.saveAndFlush(successor);
+            assertThat(claimedIds(tx, now)).containsExactly(unrelated.getEventId());
+            assertThat(claimedIds(tx, now.plusSeconds(30))).containsExactlyInAnyOrder(
+                    future.getEventId(), unrelated.getEventId());
+        } finally {
+            outboxEventRepository.deleteAllByIdInBatch(rows.stream().map(OutboxEvent::getEventId).toList());
+        }
+    }
+
+    @Test
+    void replacedClaimCannotSendOrChangeTheNewWorkersOutcome() {
+        Instant now = Instant.parse("2000-01-01T00:00:00Z");
+        OutboxEvent event = candidate(parcelId, 1L, OutboxStatus.PENDING, now.minusSeconds(1));
+        outboxEventRepository.saveAndFlush(event);
+        UUID eventId = event.getEventId();
+        try {
+            OutboxEvent firstClaim = relay.claimEvents(now).getFirst();
+            String oldToken = firstClaim.getClaimedBy();
+            Instant reclaimedAt = firstClaim.getClaimExpiresAt().plusSeconds(1);
+            KafkaOutboxRelay otherWorker = new KafkaOutboxRelay(outboxEventRepository, relayProperties, null);
+            TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+            int firstAttempt = tx.execute(status -> outboxEventRepository.prepareClaimForSend(
+                    eventId, oldToken, now, firstClaim.getClaimExpiresAt()));
+            assertThat(firstAttempt).isEqualTo(1);
+            int expiredAttempt = tx.execute(status -> outboxEventRepository.prepareClaimForSend(
+                    eventId, oldToken, reclaimedAt, reclaimedAt.plusSeconds(30)));
+            assertThat(expiredAttempt).isZero();
+
+            OutboxEvent secondClaim = tx.execute(status -> otherWorker.claimEvents(reclaimedAt)).getFirst();
+            String newToken = secondClaim.getClaimedBy();
+            assertThat(newToken).isNotEqualTo(oldToken);
+            assertThat(secondClaim.getAttemptCount()).isEqualTo(1);
+            int secondAttempt = tx.execute(status -> outboxEventRepository.prepareClaimForSend(
+                    eventId, newToken, reclaimedAt, reclaimedAt.plusSeconds(30)));
+            assertThat(secondAttempt).isEqualTo(1);
+
+            assertThat(relay.markPublished(eventId, oldToken, reclaimedAt)).isFalse();
+            assertThat(relay.markFailed(eventId, oldToken, "late failure")).isFalse();
+            assertThat(outboxEventRepository.findById(eventId).orElseThrow().getClaimedBy())
+                    .isEqualTo(newToken);
+            assertThat(relay.markPublished(eventId, newToken, reclaimedAt)).isTrue();
+            assertThat(relay.markFailed(eventId, oldToken, "late failure after publication")).isFalse();
+
+            OutboxEvent published = outboxEventRepository.findById(eventId).orElseThrow();
+            assertThat(published.getStatus()).isEqualTo(OutboxStatus.PUBLISHED);
+            assertThat(published.getAttemptCount()).isEqualTo(2);
+            assertThat(published.getClaimedBy()).isNull();
+            assertThat(published.getLastError()).isNull();
+        } finally {
+            outboxEventRepository.deleteById(eventId);
+        }
+    }
+
+    private OutboxEvent candidate(UUID aggregateId, long version, OutboxStatus status, Instant dueAt) {
+        OutboxEvent event = new OutboxEvent(
+                UUID.randomUUID(), "PARCEL", aggregateId, version, "parcel.status.changed.v1",
+                "1.0.0", "{}", "parcel.lifecycle.v1", aggregateId.toString()
+        );
+        event.setStatus(status);
+        event.setNextAttemptAt(dueAt);
+        if (status == OutboxStatus.IN_FLIGHT) {
+            event.setClaimedBy("ordering-test-worker");
+            event.setClaimExpiresAt(dueAt);
+        }
+        return event;
+    }
+
+    private List<UUID> claimedIds(TransactionTemplate tx, Instant now) {
+        return tx.execute(status -> outboxEventRepository.claimNextBatch(now, 5, 10)
+                .stream().map(OutboxEvent::getEventId).toList());
+    }
+
 }

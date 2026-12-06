@@ -82,14 +82,19 @@ class McpControllerTest {
     }
 
     @Test
-    void anonymousToolListHasOnlyPublicReadOnlyTools() throws Exception {
+    void anonymousToolListDescribesThePersistedQuoteAndReadOnlyTools() throws Exception {
         rpc("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/list\"}")
                 .andExpect(jsonPath("$.result.tools[*].name", hasItem("track_parcel")))
                 .andExpect(jsonPath("$.result.tools[*].name", hasItem("get_quote")))
                 .andExpect(jsonPath("$.result.tools[*].name", not(hasItem("list_my_parcels"))))
                 .andExpect(jsonPath("$.result.tools[0].inputSchema.type").value("object"))
                 .andExpect(jsonPath("$.result.tools[0].inputSchema.properties.trackingNumber.type").value("string"))
-                .andExpect(jsonPath("$.result.tools[0].annotations.readOnlyHint").value(true));
+                .andExpect(jsonPath("$.result.tools[?(@.name == 'track_parcel')].annotations.readOnlyHint", hasItem(true)))
+                .andExpect(jsonPath("$.result.tools[?(@.name == 'list_zones')].annotations.readOnlyHint", hasItem(true)))
+                .andExpect(jsonPath("$.result.tools[?(@.name == 'get_quote')].annotations.readOnlyHint", hasItem(false)))
+                .andExpect(jsonPath("$.result.tools[?(@.name == 'get_quote')].annotations.destructiveHint", hasItem(false)))
+                .andExpect(jsonPath("$.result.tools[?(@.name == 'get_quote')].annotations.idempotentHint", hasItem(false)))
+                .andExpect(jsonPath("$.result.tools[?(@.name == 'get_quote')].description", hasItem(containsString("saved quote"))));
     }
 
     @Test

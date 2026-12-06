@@ -264,7 +264,9 @@ Restores strictly into isolated databases (`*_drill_recovery`):
   --keep-target
 ```
 
-**SAFETY GUARANTEE:** The script rejects any target name matching live operational databases (`accounts_db`, `pricing_db`, etc.). Live data and active PVCs are never modified.
+The script requires a bounded suffix beginning with an underscore and restores each archive in a single database transaction.
+A failed restore or database check stops the drill and leaves the isolated targets available for inspection.
+The successful script result confirms the database restores and table checks. Record the separate application, Kafka and private-proof checks before approving recovery.
 
 ---
 

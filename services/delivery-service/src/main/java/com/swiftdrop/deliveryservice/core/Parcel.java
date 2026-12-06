@@ -43,7 +43,7 @@ public class Parcel {
     @Column(name = "quote_id")
     private UUID quoteId;
 
-    @Column(name = "rate_version", length = 32)
+    @Column(name = "rate_version", length = 64)
     private String rateVersion;
 
     @Column(name = "amount_minor_units")

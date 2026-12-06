@@ -38,10 +38,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(controllers = CurrentUserProfileController.class,
@@ -413,5 +416,37 @@ class ProfileHttpSecurityTest {
         mvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
+    @Test
+    void authenticatedCustomerCanUpdateTheirOwnContactDetails() throws Exception {
+        String subject = "profile-fixture-customer";
+        String token = createTestToken(issuerUrl, "devarom-api", subject, List.of("CUSTOMER"),
+                "Old Profile", "profile@example.test", null, null, null, trustedRsaKey);
+        var profile = new CurrentUserProfile(UUID.randomUUID(), subject, "profile@example.test",
+                "Updated Profile", "+94770000000", List.of("CUSTOMER"), null, Instant.now());
+        when(profiles.updateContactDetails(any(), eq("Updated Profile"), eq("+94770000000")))
+                .thenReturn(profile);
+
+        mvc.perform(patch("/api/v1/users/me").header("Authorization", "Bearer " + token)
+                        .header("X-Keycloak-Sub", "different-subject")
+                        .contentType("application/json")
+                        .content("{\"fullName\":\"Updated Profile\",\"phoneNumber\":\"+94770000000\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.keycloakSub").value(subject))
+                .andExpect(jsonPath("$.roles[0]").value("CUSTOMER"));
+        verify(profiles).updateContactDetails(argThat(identity -> identity.subject().equals(subject)),
+                eq("Updated Profile"), eq("+94770000000"));
+    }
+
+    @Test
+    void profileUpdateRejectsAnonymousAndStaffOnlyCalls() throws Exception {
+        var update = patch("/api/v1/users/me").contentType("application/json").content("{\"fullName\":\"Updated Profile\"}");
+        mvc.perform(update).andExpect(status().isUnauthorized());
+        String token = createTestToken(issuerUrl, "devarom-api", "profile-fixture-staff", List.of("COURIER"),
+                "Staff", "staff@example.test", null, null, null, trustedRsaKey);
+        mvc.perform(update.header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+        verifyNoInteractions(profiles);
     }
 }

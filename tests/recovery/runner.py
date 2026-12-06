@@ -133,9 +133,8 @@ class RecoveryVerificationRunner:
     ) -> Tuple[int, VerificationReport]:
         """
         Mode B: Live operator-checkpoint verification.
-        Evaluates actual restored databases provided by @Suthankan1.
-        Enforces read-only sessions and strict isolated database target validation (*_drill_recovery).
-        Fails closed with BLOCKED status if targets or prerequisites are not confirmed.
+        Validate the declared operator targets before any live consistency evaluation.
+        The live query adapter is pending, so declared targets cannot yield a pass.
         """
         print("=" * 80)
         print(" SWIFTDROP RECOVERY CONSISTENCY VERIFICATION — MODE B (OPERATOR CHECKPOINT)")
@@ -176,29 +175,31 @@ class RecoveryVerificationRunner:
             self._write_reports(blocked_report)
             return 2, blocked_report
 
-        # Security safeguard: Target names must strictly end in _drill_recovery
-        for k, v in targets.items():
-            if "_drill_recovery" not in str(v):
-                print(f"\n[FATAL SECURITY VIOLATION] Target '{v}' for {k} does NOT contain '_drill_recovery'!")
-                print("Stopping immediately to prevent operational database corruption.")
-                return 1, VerificationReport(
-                    report_id="rep-security-violation",
+        # A target may contain credentials. Only the known component label belongs in evidence.
+        for component, target in targets.items():
+            if "_drill_recovery" not in str(target):
+                print(f"\n[FAIL] Declared {component} target does not reference a drill recovery database.")
+                report = VerificationReport(
+                    report_id="rep-invalid-operator-target",
                     generated_at=datetime.now(timezone.utc).isoformat(),
                     verification_mode="operator-checkpoint",
                     overall_status=VerificationStatus.FAIL,
                     metadata=self.metadata,
                 )
+                self._write_reports(report)
+                return 1, report
 
-        # If targets are valid and configured, execute read-only queries (placeholder for live DB runner)
-        print("\nAll operator targets validated with isolated '_drill_recovery' suffix.")
-        print("Execution requires active read-only connection pool.")
-        return 0, VerificationReport(
-            report_id="rep-op-checkpoint",
+        print("\n[BLOCKED] No live restored database queries ran. A read-only checkpoint adapter is required.")
+        report = VerificationReport(
+            report_id="rep-op-checkpoint-blocked",
             generated_at=datetime.now(timezone.utc).isoformat(),
             verification_mode="operator-checkpoint",
-            overall_status=VerificationStatus.PASS,
+            overall_status=VerificationStatus.BLOCKED,
             metadata=self.metadata,
+            unverified_items=["Live restored database consistency checks"],
         )
+        self._write_reports(report)
+        return 2, report
 
     def _write_reports(self, report: VerificationReport):
         if self.output_json:

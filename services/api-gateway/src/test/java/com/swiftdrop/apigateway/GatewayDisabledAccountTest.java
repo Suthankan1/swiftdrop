@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** A disabled user's still-valid token is rejected at the gateway; Accounts outages fail open. */
+/** Verify account access decisions using actual Gateway routes and signed fixture tokens. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(GatewayDisabledAccountTest.Routes.class)
 class GatewayDisabledAccountTest {
@@ -96,6 +96,9 @@ class GatewayDisabledAccountTest {
                 authHeaders.put(subject, auth);
                 if (!"/api/v1/users/me/access".equals(request.getPath())) return new MockResponse().setResponseCode(404);
                 if (subject.startsWith("broken")) return new MockResponse().setResponseCode(503);
+                if (subject.startsWith("malformed")) {
+                    return new MockResponse().setHeader("Content-Type", "application/json").setBody("{}");
+                }
                 return new MockResponse().setHeader("Content-Type", "application/json")
                         .setBody("{\"disabled\":" + subject.startsWith("disabled") + "}");
             }
@@ -162,9 +165,27 @@ class GatewayDisabledAccountTest {
     }
 
     @Test
-    void accountsOutageFailsOpen() throws Exception {
-        client().get().uri("/api/v1/parcels").header(HttpHeaders.AUTHORIZATION, "Bearer " + token("broken-1"))
-                .exchange().expectStatus().isOk();
+    void accountsOutageHoldsRequestsWithUnknownAccess() throws Exception {
+        int priorBackendCalls = backend.getRequestCount();
+        String bearer = "Bearer " + token("broken-1");
+        for (int i = 0; i < 2; i++) {
+            client().get().uri("/api/v1/parcels").header(HttpHeaders.AUTHORIZATION, bearer)
+                    .exchange()
+                    .expectStatus().isEqualTo(503)
+                    .expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "5")
+                    .expectBody().jsonPath("$.title").isEqualTo("Account access check unavailable");
+        }
+        assertThat(backend.getRequestCount()).isEqualTo(priorBackendCalls);
+        assertThat(accessChecks.get("broken-1").get()).isEqualTo(1);
+    }
+
+    @Test
+    void unknownAccessResponseIsNotAnAllow() throws Exception {
+        int priorBackendCalls = backend.getRequestCount();
+        client().get().uri("/api/v1/parcels")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token("malformed-1"))
+                .exchange().expectStatus().isEqualTo(503);
+        assertThat(backend.getRequestCount()).isEqualTo(priorBackendCalls);
     }
 
     @Test

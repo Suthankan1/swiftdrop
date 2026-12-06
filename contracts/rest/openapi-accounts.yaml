@@ -20,6 +20,99 @@ security:
   - {}
 
 paths:
+  /api/v1/admin/users:
+    get:
+      operationId: listAdminUsers
+      summary: Page user accounts for administration
+      description: Requires ADMIN. Results are ordered by creation time and profile ID, both ascending.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminListPage'
+        - $ref: '#/components/parameters/AdminListSize'
+        - in: query
+          name: q
+          description: Case-insensitive substring of the email or full name. Blank search text is ignored.
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Matching user accounts and paging metadata
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserPage'
+        '400': { description: Invalid paging or search text }
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: ADMIN role required }
+
+  /api/v1/admin/staff:
+    get:
+      operationId: listAdminStaff
+      summary: Page staff profiles for administration
+      description: Requires ADMIN. All supplied filters apply together. Results are ordered by creation time and profile ID, both ascending.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminListPage'
+        - $ref: '#/components/parameters/AdminListSize'
+        - in: query
+          name: staffRole
+          schema:
+            $ref: '#/components/schemas/AdminStaffRole'
+        - in: query
+          name: businessStatus
+          schema:
+            $ref: '#/components/schemas/AdminStaffStatus'
+        - in: query
+          name: assignedZone
+          description: Exact zone match. Blank zone text is ignored.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Matching staff profiles and paging metadata
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStaffPage'
+        '400':
+          description: Invalid paging, staff role or business status
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: ADMIN role required }
+
+  /api/v1/admin/merchants:
+    get:
+      operationId: listAdminMerchants
+      summary: Page merchant applications for administrative review
+      description: Requires ADMIN. Results are ordered by submission time and merchant ID, both ascending.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AdminListPage'
+        - $ref: '#/components/parameters/AdminListSize'
+        - in: query
+          name: status
+          schema:
+            $ref: '#/components/schemas/AdminMerchantStatus'
+      responses:
+        '200':
+          description: Matching merchant applications and paging metadata
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMerchantPage'
+        '400': { description: Invalid paging or merchant status }
+        '401': { description: Missing or invalid bearer token }
+        '403': { description: ADMIN role required }
+
   /api/v1/admin/users/{accountProfileId}/staff:
     post:
       operationId: assignFirstStaffRole
@@ -83,6 +176,38 @@ paths:
             application/problem+json:
               schema:
                 $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
+    patch:
+      summary: Update the calling customer's name or phone
+      description: Requires a CUSTOMER bearer token and derives the profile identity from that token. Supply a name, a phone number, or both. An empty phone string clears the saved phone number. Email and roles are excluded from this command.
+      operationId: updateCurrentCustomerContactDetails
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              anyOf:
+                - required: [fullName]
+                - required: [phoneNumber]
+              properties:
+                fullName: { type: string, minLength: 1, maxLength: 255 }
+                phoneNumber: { type: string, maxLength: 26 }
+      responses:
+        '200':
+          description: Updated contact details in the authenticated customer's profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUserProfileResponse'
+        '400':
+          description: Missing or invalid contact details
+        '401':
+          description: Missing or invalid JWT bearer token
+        '403':
+          description: Caller lacks the CUSTOMER role
+
 
   /api/v1/merchants:
     post:
@@ -382,7 +507,131 @@ components:
       scheme: bearer
       bearerFormat: JWT
 
+  parameters:
+    AdminListPage:
+      in: query
+      name: page
+      description: Zero-based page number.
+      schema: { type: integer, minimum: 0, default: 0 }
+    AdminListSize:
+      in: query
+      name: size
+      description: Maximum number of entries on a page.
+      schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+
   schemas:
+    AdminListPageMetadata:
+      type: object
+      required: [page, size, totalElements, totalPages, first, last]
+      properties:
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 50 }
+        totalElements:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Count of entries matching the supplied filters.
+        totalPages: { type: integer, minimum: 0 }
+        first: { type: boolean }
+        last: { type: boolean }
+
+    AdminUserPage:
+      allOf:
+        - $ref: '#/components/schemas/AdminListPageMetadata'
+        - type: object
+          required: [content]
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/AdminUserListItem'
+
+    AdminStaffPage:
+      allOf:
+        - $ref: '#/components/schemas/AdminListPageMetadata'
+        - type: object
+          required: [content]
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/AdminStaffListItem'
+
+    AdminMerchantPage:
+      allOf:
+        - $ref: '#/components/schemas/AdminListPageMetadata'
+        - type: object
+          required: [content]
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/AdminMerchantListItem'
+
+    AdminUserListItem:
+      type: object
+      required: [profileId, keycloakSub, email, fullName, createdAt, enabled, identityDeleted, staffProfileId]
+      properties:
+        profileId: { type: string, format: uuid }
+        keycloakSub: { type: string }
+        email: { type: string, format: email }
+        fullName: { type: string }
+        createdAt: { type: string, format: date-time }
+        enabled:
+          type: boolean
+          nullable: true
+          description: Current sign-in state when known. Null indicates the identity provider could not confirm it.
+        identityDeleted:
+          type: boolean
+          description: The identity provider confirmed that the Keycloak user is missing.
+        staffProfileId:
+          type: string
+          format: uuid
+          nullable: true
+
+    AdminStaffListItem:
+      type: object
+      required: [profileId, accountProfileId, staffId, keycloakSub, role, department, assignedZone, businessStatus, createdAt, updatedAt]
+      properties:
+        profileId: { type: string, format: uuid }
+        accountProfileId: { type: string, format: uuid, nullable: true }
+        staffId: { type: string }
+        keycloakSub: { type: string }
+        role:
+          $ref: '#/components/schemas/AdminStaffRole'
+        department: { type: string }
+        assignedZone: { type: string, nullable: true }
+        businessStatus:
+          $ref: '#/components/schemas/AdminStaffStatus'
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    AdminMerchantListItem:
+      type: object
+      required: [id, businessName, registrationNumber, status, submittedAt, reviewToken]
+      properties:
+        id: { type: string, format: uuid }
+        businessName: { type: string }
+        registrationNumber: { type: string }
+        status:
+          $ref: '#/components/schemas/AdminMerchantStatus'
+        submittedAt: { type: string, format: date-time }
+        reviewToken:
+          type: string
+          description: Opaque token used to detect stale merchant decisions.
+
+    AdminStaffRole:
+      type: string
+      enum: [COURIER, DISPATCHER, ADMIN]
+
+    AdminStaffStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED, INACTIVE]
+
+    AdminMerchantStatus:
+      type: string
+      enum: [PENDING, APPROVED, SUSPENDED, REJECTED]
+
     CurrentUserProfileResponse:
       type: object
       required:

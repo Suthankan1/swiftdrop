@@ -8,7 +8,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 
 import java.time.Duration;
-
 import static org.springframework.cloud.gateway.support.RouteMetadataUtils.RESPONSE_TIMEOUT_ATTR;
 
 /**
@@ -83,11 +82,18 @@ public class GatewayRoutesConfig {
                         .path("/api/v1/zones", "/api/v1/zones/**")
                         .uri(pricingServiceUrl))
 
-                // Delivery Operations service routes
+                // Stream connections have their own lifecycle in Delivery.
+                .route("delivery-service-events", r -> r
+                        .order(SPECIFIC_ROUTE_ORDER)
+                        .path(false, "/api/v1/tracking/{trackingNumber}/events", "/api/v1/parcels/{parcelId}/events")
+                        .and().method(HttpMethod.GET)
+                        .metadata(RESPONSE_TIMEOUT_ATTR, -1)
+                        .uri(deliveryServiceUrl))
+
+                // Delivery Operations requests use the configured Gateway response timeout.
                 .route("delivery-service-tracking", r -> r
                         .order(ROUTE_ORDER)
                         .path("/api/v1/tracking/**")
-                        .metadata("response-timeout", -1)
                         .uri(deliveryServiceUrl))
                 .route("delivery-service-merchant-parcels", r -> r
                         .order(ROUTE_ORDER)
@@ -100,7 +106,6 @@ public class GatewayRoutesConfig {
                 .route("delivery-service-parcels", r -> r
                         .order(ROUTE_ORDER)
                         .path("/api/v1/parcels", "/api/v1/parcels/**")
-                        .metadata("response-timeout", -1)
                         .uri(deliveryServiceUrl))
 
                 // Read-only composite GraphQL Query API
