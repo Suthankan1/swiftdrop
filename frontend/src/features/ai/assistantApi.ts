@@ -28,7 +28,7 @@ export interface AssistantChatResult {
 
 export interface AssistantApi {
   /** true only when the server confirms an AI provider is configured */
-  status: (signal?: AbortSignal) => Promise<{ enabled: boolean }>
+  status: (signal?: AbortSignal) => Promise<{ enabled: boolean; provider?: string }>
   chat: (turns: AssistantTurn[], signal?: AbortSignal) => Promise<AssistantChatResult>
 }
 
@@ -66,7 +66,11 @@ export function createAssistantApi({
         })
         if (!response.ok) return { enabled: false }
         const data: unknown = await response.json()
-        return { enabled: typeof data === 'object' && data !== null && (data as { enabled?: unknown }).enabled === true }
+        if (typeof data !== 'object' || data === null || !('enabled' in data) || data.enabled !== true) return { enabled: false }
+        return {
+          enabled: true,
+          provider: 'provider' in data && typeof data.provider === 'string' ? data.provider : undefined,
+        }
       } catch (error) {
         if (signal?.aborted) throw error
         return { enabled: false }

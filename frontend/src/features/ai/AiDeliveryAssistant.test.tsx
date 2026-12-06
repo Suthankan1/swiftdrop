@@ -105,10 +105,11 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     const chat = vi.fn<AssistantApi['chat']>().mockReturnValue(reply.promise)
     render(
       <MemoryRouter>
-        <AiDeliveryAssistant assistantApi={{ status: async () => ({ enabled: true }), chat }} />
+        <AiDeliveryAssistant assistantApi={{ status: async () => ({ enabled: true, provider: 'gemini' }), chat }} />
       </MemoryRouter>,
     )
     await user.click(screen.getByRole('button', { name: /open help assistant/i }))
+    await user.click(await screen.findByRole('button', { name: 'Use Gemini' }))
     await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
     await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'Help with tracking{Enter}')
     expect(chat).toHaveBeenCalledOnce()
@@ -126,7 +127,7 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     const chat = vi.fn<AssistantApi['chat']>()
       .mockReturnValueOnce(priorReply.promise)
       .mockResolvedValueOnce({ reply: 'New account reply', toolsUsed: [] })
-    const api = { status: async () => ({ enabled: true }), chat }
+    const api = { status: async () => ({ enabled: true, provider: 'gemini' }), chat }
     const view = (subject: string) => (
       <MemoryRouter>
         <AuthContext value={{
@@ -139,6 +140,7 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     )
     const { rerender } = render(view('first-fixture-account'))
     await user.click(screen.getByRole('button', { name: 'Open Help Assistant' }))
+    await user.click(await screen.findByRole('button', { name: 'Use Gemini' }))
     await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
     await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'First account question{Enter}')
     expect(chat).toHaveBeenCalledOnce()
@@ -148,6 +150,7 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     expect(signal?.aborted).toBe(true)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open Help Assistant' }))
+    await user.click(await screen.findByRole('button', { name: 'Use Gemini' }))
     await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
     priorReply.resolve({ reply: 'Old account reply', toolsUsed: [] })
     await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'Second account question{Enter}')
@@ -357,12 +360,49 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
       )
     }
 
+    it('shows the disclosure before consent and excludes the earlier keyword conversation', async () => {
+      const user = userEvent.setup()
+      const chat = vi.fn<AssistantApi['chat']>().mockResolvedValue({ reply: 'Synthetic external reply', toolsUsed: [] })
+      renderWith({ status: async () => ({ enabled: true, provider: 'gemini' }), chat })
+      await user.click(screen.getByRole('button', { name: /open help assistant/i }))
+      const optIn = await screen.findByRole('button', { name: 'Use Gemini' })
+      expect(optIn).toHaveAccessibleDescription(/Gemini receives the prompts and replies/)
+      const input = screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i })
+      await user.type(input, 'How do I register as a Merchant?{Enter}')
+      expect(await screen.findByText(/commercial merchants can enroll/i)).toBeInTheDocument()
+      expect(chat).not.toHaveBeenCalled()
+      await user.click(optIn)
+      await user.type(input, 'A new Gemini question{Enter}')
+      expect(await screen.findByText('Synthetic external reply')).toBeInTheDocument()
+      expect(chat).toHaveBeenCalledWith([{ role: 'user', text: 'A new Gemini question' }], expect.any(AbortSignal))
+      expect(screen.queryByText('How do I register as a Merchant?', { selector: '.ai-message-text' })).not.toBeInTheDocument()
+    })
+
+    it('can switch to keyword help while Gemini is pending', async () => {
+      const user = userEvent.setup()
+      const reply = deferred<Awaited<ReturnType<AssistantApi['chat']>>>()
+      const chat = vi.fn<AssistantApi['chat']>().mockReturnValue(reply.promise)
+      renderWith({ status: async () => ({ enabled: true, provider: 'gemini' }), chat })
+      await user.click(screen.getByRole('button', { name: /open help assistant/i }))
+      await user.click(await screen.findByRole('button', { name: 'Use Gemini' }))
+      const input = screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i })
+      await user.type(input, 'Pending question{Enter}')
+      await user.click(screen.getByRole('button', { name: 'Use keyword help' }))
+      expect(chat.mock.calls[0]?.[1]?.aborted).toBe(true)
+      reply.resolve({ reply: 'Obsolete model reply', toolsUsed: [] })
+      await user.type(input, 'How do I register as a Merchant?{Enter}')
+      expect(await screen.findByText(/commercial merchants can enroll/i)).toBeInTheDocument()
+      expect(screen.queryByText('Obsolete model reply')).not.toBeInTheDocument()
+      expect(chat).toHaveBeenCalledOnce()
+    })
+
     it('answers through the AI service with the conversation so far', async () => {
       const user = userEvent.setup()
       const chat = vi.fn<AssistantApi['chat']>().mockResolvedValue({ reply: 'Your parcel is in transit to Kandy.', toolsUsed: ['track_parcel'] })
-      renderWith({ status: async () => ({ enabled: true }), chat })
+      renderWith({ status: async () => ({ enabled: true, provider: 'gemini' }), chat })
 
       await user.click(screen.getByRole('button', { name: /open help assistant/i }))
+      await user.click(await screen.findByRole('button', { name: 'Use Gemini' }))
       expect(await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })).toBeInTheDocument()
       await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'Where is SWD-20261108-ABCD1234?')
       await user.click(screen.getByRole('button', { name: 'Send' }))
@@ -377,10 +417,11 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     it('falls back to keyword mode when the AI service is not configured', async () => {
       const user = userEvent.setup()
       const chat = vi.fn<AssistantApi['chat']>().mockRejectedValue(new AssistantApiError('not-configured', 'x'))
-      renderWith({ status: async () => ({ enabled: true }), chat })
+      renderWith({ status: async () => ({ enabled: true, provider: 'gemini' }), chat })
 
       await user.click(screen.getByRole('button', { name: /open help assistant/i }))
-      await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
+      await user.click(await screen.findByRole('button', { name: 'Use Gemini' }))
+    await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
       await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'How do I register as a Merchant?')
       await user.click(screen.getByRole('button', { name: 'Send' }))
 
@@ -391,10 +432,11 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
     it('shows the busy message instead of falling back when rate limited', async () => {
       const user = userEvent.setup()
       const chat = vi.fn<AssistantApi['chat']>().mockRejectedValue(new AssistantApiError('busy', 'The assistant is busy. Please wait a moment and try again.'))
-      renderWith({ status: async () => ({ enabled: true }), chat })
+      renderWith({ status: async () => ({ enabled: true, provider: 'gemini' }), chat })
 
       await user.click(screen.getByRole('button', { name: /open help assistant/i }))
-      await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
+      await user.click(await screen.findByRole('button', { name: 'Use Gemini' }))
+    await screen.findByRole('heading', { name: 'SwiftDrop AI Assistant' })
       await user.type(screen.getByRole('textbox', { name: /ask swiftdrop help assistant/i }), 'hello')
       await user.click(screen.getByRole('button', { name: 'Send' }))
 
@@ -407,6 +449,7 @@ describe('AiDeliveryAssistant (Bonus Feature B02)', () => {
       renderWith({ status: async () => ({ enabled: false }), chat })
       await user.click(screen.getByRole('button', { name: /open help assistant/i }))
       await waitFor(() => expect(screen.getByText(/Quick help/)).toBeInTheDocument())
+      expect(screen.queryByRole('button', { name: 'Use Gemini' })).not.toBeInTheDocument()
       expect(chat).not.toHaveBeenCalled()
     })
   })
