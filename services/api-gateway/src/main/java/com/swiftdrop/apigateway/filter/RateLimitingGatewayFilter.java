@@ -7,11 +7,14 @@ import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -24,7 +27,8 @@ import java.nio.charset.StandardCharsets;
  *
  * Route limits:
  *   - Public endpoints (tracking, quotes): bounded by client IP
- *   - Merchant machine order API: bounded by verified merchant credential identity
+ *   - Merchant order reads: bounded by verified user subject
+ *   - Merchant machine writes: bounded by verified merchant credential identity
  *   - Unauthenticated merchant requests: strictly throttled to prevent brute-force probing
  *
  * Responses follow RFC 7807 Problem Details with HTTP 429 and Retry-After header.
@@ -84,14 +88,14 @@ public class RateLimitingGatewayFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
 
-        // 1. Merchant machine endpoints
+        // 1. Merchant order endpoints
         if (path.startsWith("/api/v1/merchant/parcels")) {
             return ReactiveSecurityContextHolder.getContext()
                     .map(SecurityContext::getAuthentication)
                     .map(java.util.Optional::of)
                     .defaultIfEmpty(java.util.Optional.empty())
                     .flatMap(optAuth -> {
-                        org.springframework.security.core.Authentication auth = optAuth.orElse(null);
+                        Authentication auth = optAuth.orElse(null);
                         String key;
                         long limit;
                         long capacity;
@@ -101,8 +105,13 @@ public class RateLimitingGatewayFilter implements GlobalFilter, Ordered {
                             key = "merch:" + merchantToken.getMerchantPrincipal().keyPrefix();
                             limit = merchantLimitPerMinute;
                             capacity = merchantBurstCapacity;
+                        } else if (isMerchantOrderRead(exchange, path) && auth instanceof JwtAuthenticationToken jwt
+                                && jwt.getToken().getSubject() != null && !jwt.getToken().getSubject().isBlank()) {
+                            key = "merch:read:" + jwt.getToken().getSubject();
+                            limit = merchantLimitPerMinute;
+                            capacity = merchantBurstCapacity;
                         } else {
-                            // Unauthenticated probe or bearer attempt quota
+                            // Unauthenticated probe or bearer write attempt quota
                             key = "unauth:" + resolveClientIp(exchange);
                             limit = unauthenticatedLimitPerMinute;
                             capacity = unauthenticatedBurstCapacity;
@@ -128,6 +137,10 @@ public class RateLimitingGatewayFilter implements GlobalFilter, Ordered {
         }
 
         return chain.filter(exchange);
+    }
+
+    private boolean isMerchantOrderRead(ServerWebExchange exchange, String path) {
+        return exchange.getRequest().getMethod() == HttpMethod.GET && path.equals("/api/v1/merchant/parcels");
     }
 
     private Mono<Void> reject(ServerWebExchange exchange, String path, long retryAfterSeconds) {

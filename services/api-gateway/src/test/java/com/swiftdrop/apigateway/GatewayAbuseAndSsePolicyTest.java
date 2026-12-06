@@ -306,6 +306,40 @@ public class GatewayAbuseAndSsePolicyTest {
     // =========================================================================
 
     @Test
+    void portalReadQuotaFollowsTheVerifiedSubjectAcrossTokensAndSeparatesOtherCallers() throws Exception {
+        String firstMerchant = createJwt(List.of("MERCHANT"), "merchant-portal-one");
+        for (int i = 0; i < 5; i++) {
+            webTestClient.get().uri("/api/v1/merchant/parcels?page=" + i)
+                    .headers(h -> h.setBearerAuth(firstMerchant))
+                    .exchange().expectStatus().isOk();
+        }
+
+        String sameSubject = createJwt(List.of("CUSTOMER", "MERCHANT"), "merchant-portal-one");
+        webTestClient.get().uri("/api/v1/merchant/parcels?q=synthetic")
+                .headers(h -> h.setBearerAuth(sameSubject))
+                .exchange().expectStatus().isEqualTo(429)
+                .expectHeader().exists("Retry-After");
+
+        String otherMerchant = createJwt(List.of("MERCHANT"), "merchant-portal-two");
+        webTestClient.get().uri("/api/v1/merchant/parcels")
+                .header("X-User-Id", "merchant-portal-one")
+                .headers(h -> h.setBearerAuth(otherMerchant))
+                .exchange().expectStatus().isOk();
+        webTestClient.post().uri("/api/v1/merchant/parcels")
+                .header("X-API-Key", VALID_KEY_1)
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isOk();
+        webTestClient.post().uri("/api/v1/merchant/parcels")
+                .headers(h -> h.setBearerAuth(firstMerchant))
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isOk();
+        webTestClient.get().uri("/api/v1/merchant/parcels")
+                .header("X-API-Key", VALID_KEY_1)
+                .exchange().expectStatus().isUnauthorized();
+    }
+
+
+    @Test
     @DisplayName("Merchant API key consumes merchant quota independently per verified identity key")
     void merchantRateLimiting_IndependentQuotasPerKey() {
         // Key 1 consumes 5 requests

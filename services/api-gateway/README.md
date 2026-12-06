@@ -68,6 +68,10 @@ Target service URLs are configured via environment variables:
 
 ---
 
+Authenticated merchant order-list reads use a bucket per verified JWT subject. They use the merchant defaults
+of 120 requests per minute and a burst of 20. Machine writes have separate key-based buckets and the existing
+IP-based policy still applies to probes and bearer writes.
+
 ## 4. Keycloak JWT Security & Claims Enforcement
 
 The Gateway configures a reactive `NimbusReactiveJwtDecoder` with:
