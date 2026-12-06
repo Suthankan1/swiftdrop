@@ -61,6 +61,10 @@ jobs:
           TAG_SHORT="${CUSTOM_TAG:-$(echo "${DEPLOY_SHA}" | cut -c1-7)}"
           echo "Connecting to ${VM_USER}@${VM_HOST} to deploy tag: ${TAG_SHORT} (commit ${DEPLOY_SHA})..."
 
+          # Prune stale unused images (>24h) safely (no volumes/containers touched) before checking disk space.
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_rsa "${VM_USER}@${VM_HOST}" \
+            'docker image prune -af --filter "until=24h" >/dev/null 2>&1 || true'
+
           # Check the VM before changing its checkout or arming rollback.
           ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_rsa "${VM_USER}@${VM_HOST}" python3 - < platform/compose/check_disk_space.py
 
