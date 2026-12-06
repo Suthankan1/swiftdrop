@@ -1,4 +1,3 @@
-import { useEffect } from 'react'
 import { useMerchantDialog } from './useMerchantDialog'
 import type { WebhookSubscription } from '../api/webhookContracts'
 import { Button } from '../../../components/ui/Button'
@@ -17,16 +16,6 @@ export function WebhookDeleteConfirmModal({
   isDeleting,
 }: WebhookDeleteConfirmModalProps) {
   const dialog = useMerchantDialog(true, onCancel, isDeleting)
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !isDeleting) {
-        onCancel()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isDeleting, onCancel])
-
   return (
     <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget && !isDeleting) onCancel() }}>
       <div

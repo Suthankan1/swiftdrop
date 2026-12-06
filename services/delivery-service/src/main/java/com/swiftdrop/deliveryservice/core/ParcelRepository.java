@@ -3,6 +3,7 @@ package com.swiftdrop.deliveryservice.core;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -26,6 +27,18 @@ public interface ParcelRepository extends JpaRepository<Parcel, UUID> {
     Page<Parcel> findByMerchantIdOrderByCreatedAtDesc(UUID merchantId, Pageable pageable);
 
     Page<Parcel> findByMerchantIdOrSenderSubOrderByCreatedAtDesc(UUID merchantId, String senderSub, Pageable pageable);
+
+    Page<Parcel> findBySenderSubAndStatusIn(String senderSub, List<ParcelStatus> statuses, Pageable pageable);
+
+    Page<Parcel> findByStatusIn(List<ParcelStatus> statuses, Pageable pageable);
+
+    @Query("""
+            SELECT p FROM Parcel p
+            WHERE (p.merchantId = :merchantId OR p.senderSub = :senderSub)
+                AND p.status IN :statuses
+            """)
+    Page<Parcel> findByMerchantOrSenderAndStatuses(
+            UUID merchantId, String senderSub, List<ParcelStatus> statuses, Pageable pageable);
 
     List<Parcel> findByStatus(ParcelStatus status);
 

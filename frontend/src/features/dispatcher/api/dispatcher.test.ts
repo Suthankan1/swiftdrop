@@ -73,47 +73,35 @@ describe('Dispatcher boundary adapters', () => {
     await result
     expect(request).not.toHaveBeenCalled()
   })
-  it('retrieves active assignments for a courier from /api/v1/assignments', async () => {
-    const assignmentsPayload = {
-      items: [
-        { assignmentId: 'asg-1', parcelId: 'parcel-1', courierSub: 'courier-1', active: true, assignedAt: '2026-11-14T10:00:00Z' },
-        { assignmentId: 'asg-2', parcelId: 'parcel-2', courierSub: 'courier-2', active: true, assignedAt: '2026-11-14T11:00:00Z' },
-        { assignmentId: 'asg-3', parcelId: 'parcel-3', courierSub: 'courier-1', active: false, assignedAt: '2026-11-14T09:00:00Z' },
-      ],
-      currentPage: 0, hasNext: false,
-      pageSize: 100,
-    }
-    const { api, request } = setup(async () => json(assignmentsPayload))
-    const list = await api.getCourierAssignments('courier-1')
-    expect(request).toHaveBeenCalledWith('http://gateway.test/api/v1/assignments?activeOnly=true&page=0&size=100', expect.any(Object))
-    expect(list.items).toHaveLength(1)
-    expect(list.items[0]?.parcelId).toBe('parcel-1')
-  })
-  it('finds a courier on the next assignment page and forwards the same cancellation signal', async () => {
+  it('reads a single page for the selected courier with inline parcel details and the same signal', async () => {
     const signal = new AbortController().signal
-    const other = Array.from({ length: 100 }, (_, index) => ({ ...assignmentFixture, assignmentId: String(index), courierSub: 'other' }))
-    const { api, request } = setup(async () => json({ items: other, hasNext: true }))
-    request.mockResolvedValueOnce(json({ items: other, hasNext: true }))
-      .mockResolvedValueOnce(json({ items: [assignmentFixture], hasNext: false }))
-    const result = await api.getCourierAssignments(assignmentFixture.courierSub, signal)
-    expect(result).toMatchObject({ partial: false, items: [{ parcelId: assignmentFixture.parcelId }] })
-    expect(request).toHaveBeenNthCalledWith(2, expect.stringContaining('page=1&size=100'), expect.objectContaining({ signal }))
+    const item = { ...assignmentFixture, parcel: {
+      trackingNumber: 'SWD-TEST-99', currentStatus: 'IN_TRANSIT', weightKg: 2.5,
+      pickupAddress: 'Fixture pickup', dropoffAddress: 'Fixture dropoff',
+    } }
+    const { api, request } = setup(async () => json({
+      items: [item], currentPage: 1, pageSize: 10, totalElements: 11, totalPages: 2,
+      hasNext: false, hasPrevious: true,
+    }))
+    const result = await api.getCourierWorkload('courier-1', 1, 10, signal)
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      'http://gateway.test/api/v1/assignments/workload?courierSub=courier-1&activeOnly=true&page=1&size=10',
+      expect.objectContaining({ signal }),
+    )
+    expect(result).toMatchObject({ totalElements: 11, items: [item] })
   })
+
   it.each([[401, 'auth-required'], [403, 'forbidden'], [503, 'unavailable']])('reports HTTP %s on workload reads', async (status, kind) => {
     const { api } = setup(async () => json({}, Number(status)))
-    await expect(api.getCourierAssignments('courier-1')).rejects.toMatchObject({ kind })
+    await expect(api.getCourierWorkload('courier-1', 0, 10)).rejects.toMatchObject({ kind })
   })
-  it('labels a capped scan as partial even if no matching assignments have been seen', async () => {
-    const { api, request } = setup(async () => json({ items: [], hasNext: true }))
-    await expect(api.getCourierAssignments('courier-1')).resolves.toEqual({ items: [], partial: true })
-    expect(request).toHaveBeenCalledTimes(50)
-  })
-  it('retrieves parcel details by ID from /api/v1/parcels/{id}', async () => {
-    const parcelPayload = { parcelId: 'parcel-1', trackingNumber: 'SWD-TEST-99', currentStatus: 'ASSIGNED', weightKg: 2.5 }
-    const { api, request } = setup(async () => json(parcelPayload))
-    const parcel = await api.getParcel('parcel-1')
-    expect(request).toHaveBeenCalledWith('http://gateway.test/api/v1/parcels/parcel-1', expect.any(Object))
-    expect(parcel?.trackingNumber).toBe('SWD-TEST-99')
+
+  it('does not accept a page returned for a different offset', async () => {
+    const { api } = setup(async () => json({
+      items: [], currentPage: 0, pageSize: 10, totalElements: 0, totalPages: 0,
+      hasNext: false, hasPrevious: false,
+    }))
+    await expect(api.getCourierWorkload('courier-1', 1, 10)).rejects.toMatchObject({ kind: 'invalid-response' })
   })
 
   describe('getParcelList', () => {

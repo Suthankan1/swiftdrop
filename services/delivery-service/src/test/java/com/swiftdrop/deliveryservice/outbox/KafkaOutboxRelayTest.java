@@ -75,7 +75,8 @@ class KafkaOutboxRelayTest {
                 .thenReturn(List.of(sampleEvent));
         when(outboxEventRepository.saveAll(anyList()))
                 .thenAnswer(inv -> inv.getArgument(0));
-        when(outboxEventRepository.findById(eventId))
+        allowCurrentClaimToSend();
+        when(outboxEventRepository.lockClaimedEvent(eq(eventId), eq(OutboxStatus.IN_FLIGHT), anyString()))
                 .thenReturn(Optional.of(sampleEvent));
 
         RecordMetadata metadata = new RecordMetadata(
@@ -108,7 +109,8 @@ class KafkaOutboxRelayTest {
                 .thenReturn(List.of(sampleEvent));
         when(outboxEventRepository.saveAll(anyList()))
                 .thenAnswer(inv -> inv.getArgument(0));
-        when(outboxEventRepository.findById(eventId))
+        allowCurrentClaimToSend();
+        when(outboxEventRepository.lockClaimedEvent(eq(eventId), eq(OutboxStatus.IN_FLIGHT), anyString()))
                 .thenReturn(Optional.of(sampleEvent));
 
         CompletableFuture<SendResult<String, String>> failedFuture = new CompletableFuture<>();
@@ -135,13 +137,14 @@ class KafkaOutboxRelayTest {
     @Test
     @DisplayName("3. Poison event: transitions to DEAD_LETTER after exceeding maxAttempts without infinite retry")
     void testPoisonEventTransitionsToDeadLetter() {
-        sampleEvent.setAttemptCount(4); // Will become 5 during claimEvents
+        sampleEvent.setAttemptCount(4); // The next broker send consumes the fifth attempt
 
         when(outboxEventRepository.claimNextBatch(any(Instant.class), eq(5), eq(10)))
                 .thenReturn(List.of(sampleEvent));
         when(outboxEventRepository.saveAll(anyList()))
                 .thenAnswer(inv -> inv.getArgument(0));
-        when(outboxEventRepository.findById(eventId))
+        allowCurrentClaimToSend();
+        when(outboxEventRepository.lockClaimedEvent(eq(eventId), eq(OutboxStatus.IN_FLIGHT), anyString()))
                 .thenReturn(Optional.of(sampleEvent));
 
         CompletableFuture<SendResult<String, String>> failedFuture = new CompletableFuture<>();
@@ -160,6 +163,29 @@ class KafkaOutboxRelayTest {
         assertThat(deadLetterEvent.getStatus()).isEqualTo(OutboxStatus.DEAD_LETTER);
         assertThat(deadLetterEvent.getAttemptCount()).isEqualTo(5);
         assertThat(deadLetterEvent.getLastError()).contains("Schema validation rejected on broker");
+    }
+
+    @Test
+    void expiredClaimNeverReachesKafkaOrConsumesAnAttempt() {
+        when(outboxEventRepository.claimNextBatch(any(Instant.class), eq(5), eq(10)))
+                .thenReturn(List.of(sampleEvent));
+        when(outboxEventRepository.saveAll(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(outboxEventRepository.prepareClaimForSend(eq(eventId), anyString(), any(), any()))
+                .thenReturn(0);
+
+        assertThat(relay.processBatch()).isZero();
+
+        assertThat(sampleEvent.getAttemptCount()).isZero();
+        verifyNoInteractions(kafkaTemplate);
+        verify(outboxEventRepository, never()).lockClaimedEvent(any(), any(), any());
+    }
+
+    private void allowCurrentClaimToSend() {
+        when(outboxEventRepository.prepareClaimForSend(eq(eventId), anyString(), any(), any()))
+                .thenAnswer(invocation -> {
+                    sampleEvent.setAttemptCount(sampleEvent.getAttemptCount() + 1);
+                    return 1;
+                });
     }
 
     @Test

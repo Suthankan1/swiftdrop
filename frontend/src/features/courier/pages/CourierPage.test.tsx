@@ -76,7 +76,7 @@ describe('Courier role landing', () => {
     const auth = authenticated()
     renderCourier(auth)
 
-    expect(screen.getByRole('heading', { name: /my deliveries/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /my deliveries/i })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { level: 2, name: courierStaffFixture.displayName })).toBeInTheDocument()
     expect(screen.getByText(courierStaffFixture.staffId)).toBeInTheDocument()
     expect(screen.getByText(courierStaffFixture.email)).toBeInTheDocument()

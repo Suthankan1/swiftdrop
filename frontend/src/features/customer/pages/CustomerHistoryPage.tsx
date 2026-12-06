@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router'
 import { useAuth } from '../../../auth/context'
 import { Button } from '../../../components/ui/Button'
 import { createDeliveryApi, DeliveryError } from '../api/delivery'
+import type { CustomerDeliveryStatusGroup } from '../api/deliveryContracts'
 import { CustomerNav } from '../components/CustomerNav'
 import { CustomerHistoryTable } from '../components/CustomerHistoryTable'
 import { CustomerTrackingModal } from '../components/CustomerTrackingModal'
@@ -36,17 +37,26 @@ function HistoryWorkspace({ mode }: { mode: CustomerDeliveriesViewMode }) {
   const { downloadingParcelId, receiptFeedback, setReceiptFeedback, handleDownloadReceipt } = useReceiptDownload(deliveryApi)
   const pageSize = mode === 'all' ? 10 : 50
 
+  const statusGroup: CustomerDeliveryStatusGroup | undefined = mode === 'all'
+    ? undefined
+    : mode === 'active' ? 'ACTIVE' : 'COMPLETED'
+
   const historyQuery = useQuery({
-    queryKey: ['private', 'customer-deliveries', auth.snapshot.subject, mode, currentPage],
+    queryKey: ['private', 'customer-deliveries', auth.snapshot.subject, statusGroup, currentPage],
     enabled: auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('CUSTOMER'),
     queryFn: async ({ signal }) => {
-      return deliveryApi.getCustomerDeliveries({ page: currentPage, size: pageSize }, signal)
+      return deliveryApi.getCustomerDeliveries({ page: currentPage, size: pageSize, statusGroup }, signal)
     },
     staleTime: 15_000,
   })
 
+  const isServerFiltered = statusGroup !== undefined && historyQuery.data?.statusGroup === statusGroup
+  const isLegacyFilteredPage = statusGroup !== undefined && !isServerFiltered
+
   const filteredDeliveries = useMemo(() => {
     const items = historyQuery.data?.items ?? []
+    if (isServerFiltered) return items
+
     if (mode === 'active') {
       return items.filter(
         (item) => item.currentStatus !== 'DELIVERED' && item.currentStatus !== 'FAILED',
@@ -58,9 +68,12 @@ function HistoryWorkspace({ mode }: { mode: CustomerDeliveriesViewMode }) {
       )
     }
     return items
-  }, [historyQuery.data?.items, mode])
+  }, [historyQuery.data?.items, isServerFiltered, mode])
 
   const viewCopy = useMemo(() => {
+    const countLabel = isServerFiltered
+      ? `${historyQuery.data?.totalElements ?? 0} total shipments`
+      : `${filteredDeliveries.length} matches on this page`
     if (mode === 'active') {
       return {
         eyebrow: 'Active shipments',
@@ -68,7 +81,7 @@ function HistoryWorkspace({ mode }: { mode: CustomerDeliveriesViewMode }) {
         titleLine2: 'Live Tracking.',
         subtitle: 'Monitor your in-progress shipments from booking through final doorstep delivery.',
         sectionHeading: 'Your Active Deliveries',
-        countLabel: `${filteredDeliveries.length} matches on this page`,
+        countLabel,
         emptyTitle: 'No active deliveries',
         emptyDescription: 'You do not have any parcels currently in transit or awaiting pickup.',
       }
@@ -80,7 +93,7 @@ function HistoryWorkspace({ mode }: { mode: CustomerDeliveriesViewMode }) {
         titleLine2: 'Official Receipts.',
         subtitle: 'See delivered and failed parcels. Download a receipt for a delivered parcel.',
         sectionHeading: 'Your finished deliveries',
-        countLabel: `${filteredDeliveries.length} matches on this page`,
+        countLabel,
         emptyTitle: 'No completed deliveries yet',
         emptyDescription: 'Your delivered parcels and official PDF receipts will appear here once completed.',
       }
@@ -95,7 +108,7 @@ function HistoryWorkspace({ mode }: { mode: CustomerDeliveriesViewMode }) {
       emptyTitle: 'No delivery history yet',
       emptyDescription: 'Your booked deliveries, live journey milestones, and official PDF receipts will be recorded here.',
     }
-  }, [mode, filteredDeliveries.length, historyQuery.data])
+  }, [mode, filteredDeliveries.length, historyQuery.data, isServerFiltered])
 
   function handleSelectParcel(parcelId: string, trackingNumber?: string) {
     setSelectedParcelId(parcelId)
@@ -213,7 +226,7 @@ function HistoryWorkspace({ mode }: { mode: CustomerDeliveriesViewMode }) {
             deliveries={filteredDeliveries}
             currentPage={historyQuery.data.currentPage}
             totalPages={historyQuery.data.totalPages}
-            filtered={mode !== 'all'}
+            filtered={isLegacyFilteredPage}
             totalElements={historyQuery.data.totalElements}
             pageSize={historyQuery.data.pageSize}
             hasNext={historyQuery.data.hasNext}
@@ -223,8 +236,8 @@ function HistoryWorkspace({ mode }: { mode: CustomerDeliveriesViewMode }) {
             onDownloadReceipt={handleDownloadReceipt}
             downloadingParcelId={downloadingParcelId}
             isLoading={historyQuery.isFetching}
-            emptyTitle={mode !== 'all' && historyQuery.data.totalPages > 1 ? `No ${mode === 'active' ? 'active' : 'finished'} deliveries on this page` : viewCopy.emptyTitle}
-            emptyDescription={historyQuery.data.totalPages > 1 ? 'Check another page for matching deliveries.' : viewCopy.emptyDescription}
+            emptyTitle={isLegacyFilteredPage && historyQuery.data.totalPages > 1 ? `No ${mode === 'active' ? 'active' : 'finished'} deliveries on this page` : viewCopy.emptyTitle}
+            emptyDescription={isLegacyFilteredPage && historyQuery.data.totalPages > 1 ? 'Check another page for matching deliveries.' : viewCopy.emptyDescription}
           />
         )}
       </section>

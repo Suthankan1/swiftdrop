@@ -25,6 +25,13 @@ public class ParcelLifecycleEventParser {
     public static final String EXPECTED_PRODUCER = "delivery-operations";
     private static final Pattern SCHEMA_VERSION_PATTERN = Pattern.compile("^1\\.[0-9]+\\.[0-9]+$");
     private static final Pattern TRACKING_NUMBER_PATTERN = Pattern.compile("^SWD-[0-9]{8}-[A-Z0-9]{4,8}$");
+    private static final Pattern UUID_PATTERN = Pattern.compile(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+    private static final Set<String> SNAPSHOT_ENVELOPE_FIELDS = Set.of(
+            "eventId", "eventType", "schemaVersion", "aggregateId", "aggregateType", "aggregateVersion",
+            "occurredAt", "correlationId", "producer", "payload");
+    private static final Set<String> SNAPSHOT_PAYLOAD_FIELDS = Set.of(
+            "parcelId", "trackingNumber", "oldStatus", "newStatus", "reason", "merchantId", "courierSub", "cityOrZone");
 
     private static final Set<String> VALID_OLD_STATUSES = Set.of(
             "CREATED", "PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY"
@@ -63,6 +70,15 @@ public class ParcelLifecycleEventParser {
      * @throws EventValidationException if validation fails
      */
     public ParcelStatusChangedEvent parseAndValidate(String recordKey, String payloadJson) {
+        return parseAndValidate(recordKey, payloadJson, false);
+    }
+
+    /** Validates the original wire representation before signing it for an outbound webhook. */
+    public ParcelStatusChangedEvent parseAndValidateSnapshot(String recordKey, String payloadJson) {
+        return parseAndValidate(recordKey, payloadJson, true);
+    }
+
+    private ParcelStatusChangedEvent parseAndValidate(String recordKey, String payloadJson, boolean validateSnapshotShape) {
         if (payloadJson == null || payloadJson.isBlank()) {
             throw new EventValidationException("Event payload must not be null or blank");
         }
@@ -76,6 +92,9 @@ public class ParcelLifecycleEventParser {
 
         if (!root.isObject()) {
             throw new EventValidationException("Event payload root must be a JSON object");
+        }
+        if (validateSnapshotShape) {
+            validateSnapshotShape(root);
         }
 
         // 1. Validate envelope fields
@@ -201,6 +220,50 @@ public class ParcelLifecycleEventParser {
                 producer,
                 payload
         );
+    }
+
+    private void validateSnapshotShape(JsonNode root) {
+        JsonNode payload = root.path("payload");
+        if (!payload.isObject()
+                || root.properties().stream().anyMatch(field -> !SNAPSHOT_ENVELOPE_FIELDS.contains(field.getKey()))
+                || payload.properties().stream().anyMatch(field -> !SNAPSHOT_PAYLOAD_FIELDS.contains(field.getKey()))) {
+            throw new EventValidationException("Invalid webhook event snapshot fields");
+        }
+        for (String field : Set.of("eventType", "schemaVersion", "aggregateType", "producer", "occurredAt")) {
+            requireSnapshotText(root, field);
+        }
+        for (String field : Set.of("trackingNumber", "newStatus")) {
+            requireSnapshotText(payload, field);
+        }
+        if (!root.path("correlationId").isString() || !root.path("aggregateVersion").canConvertToLong()
+                || !payload.has("oldStatus")) {
+            throw new EventValidationException("Missing or invalid webhook event snapshot fields");
+        }
+        requireSnapshotUuid(root, "eventId");
+        requireSnapshotUuid(root, "aggregateId");
+        requireSnapshotUuid(payload, "parcelId");
+        if (payload.hasNonNull("merchantId")) requireSnapshotUuid(payload, "merchantId");
+        for (String field : Set.of("oldStatus", "reason")) {
+            if (payload.hasNonNull(field)) requireSnapshotText(payload, field);
+        }
+        for (String field : Set.of("courierSub", "cityOrZone")) {
+            if (payload.hasNonNull(field) && !payload.get(field).isString()) {
+                throw new EventValidationException("Invalid webhook event snapshot field: " + field);
+            }
+        }
+    }
+
+    private void requireSnapshotUuid(JsonNode node, String field) {
+        if (!node.path(field).isString() || !UUID_PATTERN.matcher(node.get(field).asText()).matches()) {
+            throw new EventValidationException("Invalid webhook event snapshot identifier: " + field);
+        }
+    }
+
+    private void requireSnapshotText(JsonNode node, String field) {
+        JsonNode value = node.path(field);
+        if (!value.isString() || !value.asText().equals(value.asText().trim())) {
+            throw new EventValidationException("Invalid webhook event snapshot field: " + field);
+        }
     }
 
     private UUID parseUuid(JsonNode node, String fieldName, String pathDescription) {

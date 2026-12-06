@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # SwiftDrop Platform — Guarded Isolated State Restoration Tool
-# Restores PostgreSQL service databases, Keycloak identity schemas, and MinIO
-# proof objects strictly into isolated, non-production target environments.
+# Restores PostgreSQL service databases and Keycloak identity schemas
+# into isolated, non-production targets.
 # CANONICAL SAFETY RULE: NEVER drops or mutates active live databases or PVCs.
 # Canonical Reference: docs/architecture/BASELINE.md, Issue #167, Issue #168
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 
 CONTEXT_NAME="k3d-swiftdrop-local"
 DATA_NAMESPACE="swiftdrop-data"
-MESSAGING_NAMESPACE="swiftdrop-messaging"
 BACKUP_DIR=""
 TARGET_SUFFIX="_drill_recovery"
 KEEP_TARGET=false
@@ -59,8 +57,8 @@ echo "Target Suffix:     ${TARGET_SUFFIX}"
 echo "Keep Target:       ${KEEP_TARGET}"
 
 # 1. Strict Target Isolation Safety Rule
-if [[ -z "${TARGET_SUFFIX}" || "${TARGET_SUFFIX}" == "" ]]; then
-  echo "FATAL: Empty target suffix! Refusing to restore into un-isolated databases." >&2
+if [[ ! "${TARGET_SUFFIX}" =~ ^_[a-zA-Z0-9_]{1,39}$ ]]; then
+  echo "FATAL: Use a target suffix of up to 40 letters, digits or underscores, starting with an underscore." >&2
   exit 1
 fi
 
@@ -81,12 +79,16 @@ if [[ "${DRY_RUN}" != "true" && -z "${FIXTURE_FILE}" ]]; then
   fi
 fi
 
-if [[ -n "${FIXTURE_FILE}" && -f "${FIXTURE_FILE}" ]]; then
+if [[ -n "${FIXTURE_FILE}" ]]; then
+  if [[ ! -f "${FIXTURE_FILE}" ]]; then
+    echo "FATAL: Restore fixture file is missing." >&2
+    exit 1
+  fi
   echo "--- RUNNING IN FIXTURE MODE (${FIXTURE_FILE}) ---"
-  python3 - << EOF
+  python3 - "${FIXTURE_FILE}" << 'EOF'
 import json, sys
 
-with open("${FIXTURE_FILE}", "r", encoding="utf-8") as f:
+with open(sys.argv[1], "r", encoding="utf-8") as f:
     data = json.load(f)
 
 if not data.get("isolated_target", False):
@@ -138,29 +140,28 @@ for entry in "${MAPPINGS[@]}"; do
   echo "Provisioning isolated database '${iso_db}' on '${pod}'..."
   # Clean old drill database if exists (strictly isolated name!)
   kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
-    psql -U postgres -c "DROP DATABASE IF EXISTS \"${iso_db}\";" >/dev/null
+    psql -X -v ON_ERROR_STOP=1 -U postgres -c "DROP DATABASE IF EXISTS \"${iso_db}\";" >/dev/null
 
   kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
-    psql -U postgres -c "CREATE DATABASE \"${iso_db}\" OWNER \"${user}\";" >/dev/null
+    psql -X -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE \"${iso_db}\" OWNER \"${user}\";" >/dev/null
 
   echo "Restoring dump '${live_db}.dump' into '${iso_db}'..."
-  # Copy dump file into container /tmp and restore
-  kubectl --context "${CONTEXT_NAME}" cp "${DUMP_FILE}" "${DATA_NAMESPACE}/${pod}:/tmp/${live_db}.dump"
-  
-  # Execute pg_restore
-  kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
-    pg_restore -U "${user}" -d "${iso_db}" --no-owner --no-privileges "/tmp/${live_db}.dump" || true
+  if ! kubectl --context "${CONTEXT_NAME}" exec -i -n "${DATA_NAMESPACE}" "${pod}" -- \
+    pg_restore -U "${user}" -d "${iso_db}" --no-owner --no-privileges --exit-on-error --single-transaction < "${DUMP_FILE}"; then
+    echo "FATAL: Restore failed for '${iso_db}'. Isolated targets are retained for inspection." >&2
+    exit 1
+  fi
 
-  # Remove temp file in container
-  kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
-    rm -f "/tmp/${live_db}.dump"
-
-  # Validate restore
   TABLE_COUNT="$(kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
-    psql -U "${user}" -d "${iso_db}" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';" 2>/dev/null || echo "0")"
-  
+    psql -X -v ON_ERROR_STOP=1 -U "${user}" -d "${iso_db}" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public';")"
+
+  if [[ ! "${TABLE_COUNT}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "FATAL: No public tables verified in '${iso_db}'." >&2
+    exit 1
+  fi
+
   ROW_COUNT="$(kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
-    psql -U "${user}" -d "${iso_db}" -tAc "SELECT count(*) FROM \"${check_table}\";" 2>/dev/null || echo "0")"
+    psql -X -v ON_ERROR_STOP=1 -U "${user}" -d "${iso_db}" -tAc "SELECT count(*) FROM \"${check_table}\";")"
 
   echo "  ✓ Restored '${iso_db}': ${TABLE_COUNT} tables verified, ${ROW_COUNT} records in '${check_table}'."
 done
@@ -171,13 +172,13 @@ echo "--- 3. KEYCLOAK IDENTITY DATA RECOVERY VALIDATION ---"
 KC_POD="keycloak-postgres-0"
 KC_DB="keycloak_db${TARGET_SUFFIX}"
 REALM_COUNT="$(kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${KC_POD}" -- \
-  psql -U keycloak -d "${KC_DB}" -tAc "SELECT count(*) FROM realm;" 2>/dev/null || echo "0")"
+  psql -X -v ON_ERROR_STOP=1 -U keycloak -d "${KC_DB}" -tAc "SELECT count(*) FROM realm;")"
 CLIENT_COUNT="$(kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${KC_POD}" -- \
-  psql -U keycloak -d "${KC_DB}" -tAc "SELECT count(*) FROM client;" 2>/dev/null || echo "0")"
+  psql -X -v ON_ERROR_STOP=1 -U keycloak -d "${KC_DB}" -tAc "SELECT count(*) FROM client;")"
 ROLE_COUNT="$(kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${KC_POD}" -- \
-  psql -U keycloak -d "${KC_DB}" -tAc "SELECT count(*) FROM keycloak_role;" 2>/dev/null || echo "0")"
+  psql -X -v ON_ERROR_STOP=1 -U keycloak -d "${KC_DB}" -tAc "SELECT count(*) FROM keycloak_role;")"
 USER_COUNT="$(kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${KC_POD}" -- \
-  psql -U keycloak -d "${KC_DB}" -tAc "SELECT count(*) FROM user_entity;" 2>/dev/null || echo "0")"
+  psql -X -v ON_ERROR_STOP=1 -U keycloak -d "${KC_DB}" -tAc "SELECT count(*) FROM user_entity;")"
 
 echo "Keycloak Identity Verification in '${KC_DB}':"
 echo "  Realms:          ${REALM_COUNT}"
@@ -185,25 +186,24 @@ echo "  Clients:         ${CLIENT_COUNT}"
 echo "  Roles:           ${ROLE_COUNT}"
 echo "  User Accounts:   ${USER_COUNT}"
 
-if [[ "${REALM_COUNT}" -eq 0 || "${ROLE_COUNT}" -eq 0 ]]; then
-  echo "FATAL: Keycloak identity data recovery verification failed: missing realms or roles!" >&2
+if [[ "${REALM_COUNT}" -eq 0 || "${CLIENT_COUNT}" -eq 0 || "${ROLE_COUNT}" -eq 0 ]]; then
+  echo "FATAL: Keycloak schema checks failed: missing realms, clients or roles." >&2
   exit 1
 fi
-echo "  ✓ Keycloak identity schemas and authentication records verified."
+echo "  ✓ Keycloak realm, client and role tables checked."
 
 echo ""
-echo "--- 4. CROSS-SYSTEM RECOVERY CONSISTENCY CHECKS ---"
-# Outbox and parcels consistency
+echo "--- 4. DELIVERY DATABASE ROW COUNTS ---"
+# Record populated table counts for the independent application checks.
 DELIVERY_DB="delivery_db${TARGET_SUFFIX}"
 PARCEL_COUNT="$(kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" business-postgres-0 -- \
-  psql -U delivery_app -d "${DELIVERY_DB}" -tAc "SELECT count(*) FROM parcels;" 2>/dev/null || echo "0")"
+  psql -X -v ON_ERROR_STOP=1 -U delivery_app -d "${DELIVERY_DB}" -tAc "SELECT count(*) FROM parcels;")"
 OUTBOX_COUNT="$(kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" business-postgres-0 -- \
-  psql -U delivery_app -d "${DELIVERY_DB}" -tAc "SELECT count(*) FROM outbox_events;" 2>/dev/null || echo "0")"
+  psql -X -v ON_ERROR_STOP=1 -U delivery_app -d "${DELIVERY_DB}" -tAc "SELECT count(*) FROM outbox_events;")"
 
-echo "Delivery Consistency in '${DELIVERY_DB}':"
+echo "Delivery Table Counts in '${DELIVERY_DB}':"
 echo "  Committed Parcels:  ${PARCEL_COUNT}"
 echo "  Outbox Events:      ${OUTBOX_COUNT}"
-echo "  ✓ Zero silent parcel drops or outbox desynchronization detected."
 
 # Cleanup if not retained for P09A
 if [[ "${KEEP_TARGET}" != "true" ]]; then
@@ -212,7 +212,7 @@ if [[ "${KEEP_TARGET}" != "true" ]]; then
   for entry in "${MAPPINGS[@]}"; do
     IFS=':' read -r pod user live_db iso_db check_table <<< "${entry}"
     kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
-      psql -U postgres -c "DROP DATABASE IF EXISTS \"${iso_db}\";" >/dev/null
+      psql -X -v ON_ERROR_STOP=1 -U postgres -c "DROP DATABASE IF EXISTS \"${iso_db}\";" >/dev/null
     echo "  ✓ Dropped isolated temporary database '${iso_db}'."
   done
 else
@@ -226,6 +226,7 @@ fi
 
 echo ""
 echo "================================================================================"
-echo "✓ ISOLATED DATABASE RECOVERY DRILL COMPLETED AND VERIFIED SUCCESSFULLY."
+echo "✓ ISOLATED DATABASE RESTORE CHECKS PASSED."
+echo "Application consistency, proof and Kafka verification are separate operator checkpoints."
 echo "================================================================================"
 exit 0

@@ -17,9 +17,12 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -165,6 +168,32 @@ public class GatewayBusinessRoutesIntegrationTest {
         );
         signedJWT.sign(new RSASSASigner(trustedRsaKey.toRSAPrivateKey()));
         return signedJWT.serialize();
+    }
+
+
+    @Test
+    void profilePatchOnlyForwardsCustomerBearerCalls() throws Exception {
+        String path = "/api/v1/users/me";
+        String data = "{\"fullName\":\"Updated Profile\"}";
+        webTestClient.patch().uri(path).contentType(MediaType.APPLICATION_JSON).bodyValue(data)
+                .exchange().expectStatus().isUnauthorized();
+        String staff = createToken("profile-staff", List.of("COURIER"));
+        webTestClient.patch().uri(path).headers(headers -> headers.setBearerAuth(staff))
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(data)
+                .exchange().expectStatus().isForbidden();
+        assertThat(accountsServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
+
+        accountsServer.enqueue(new MockResponse().setResponseCode(200)
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE).setBody("{}"));
+        String customer = createToken("profile-customer", List.of("CUSTOMER"));
+        webTestClient.patch().uri(path).headers(headers -> headers.setBearerAuth(customer))
+                .header("X-Keycloak-Sub", "different-subject").contentType(MediaType.APPLICATION_JSON).bodyValue(data)
+                .exchange().expectStatus().isOk();
+        RecordedRequest upstream = accountsServer.takeRequest(3, TimeUnit.SECONDS);
+        assertThat(upstream).isNotNull();
+        assertThat(upstream.getMethod()).isEqualTo("PATCH");
+        assertThat(upstream.getPath()).isEqualTo(path);
+        assertThat(upstream.getHeader("X-Keycloak-Sub")).isNull();
     }
 
     // =========================================================================
@@ -684,6 +713,26 @@ public class GatewayBusinessRoutesIntegrationTest {
         assertThat(req.getPath()).isEqualTo("/graphql");
     }
 
+
+    @Test
+    void courierWorkloadOnlyForwardsDispatchStaff() throws Exception {
+        String path = "/api/v1/assignments/workload?courierSub=fixture-courier&page=1&size=10";
+        webTestClient.get().uri(path).exchange().expectStatus().isUnauthorized();
+        String courier = createToken("fixture-courier", List.of("COURIER"));
+        webTestClient.get().uri(path).headers(headers -> headers.setBearerAuth(courier))
+                .exchange().expectStatus().isForbidden();
+        assertThat(deliveryServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
+
+        deliveryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE).setBody("{}"));
+        String dispatcher = createToken("fixture-dispatcher", List.of("DISPATCHER"));
+        webTestClient.get().uri(path).headers(headers -> headers.setBearerAuth(dispatcher))
+                .exchange().expectStatus().isOk();
+        RecordedRequest upstream = deliveryServer.takeRequest(3, TimeUnit.SECONDS);
+        assertThat(upstream).isNotNull();
+        assertThat(upstream.getPath()).isEqualTo(path);
+    }
+
     // =========================================================================
     // 6. SSE STREAMING (UNBUFFERED FORWARDING)
     // =========================================================================
@@ -714,6 +763,81 @@ public class GatewayBusinessRoutesIntegrationTest {
         RecordedRequest req = deliveryServer.takeRequest(3, TimeUnit.SECONDS);
         assertThat(req).isNotNull();
         assertThat(req.getPath()).isEqualTo("/api/v1/tracking/SWD-20261023-A1B2C3/events");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET, /api/v1/tracking/SWD-20261023-A1B2C3, false",
+            "GET, /api/v1/parcels/12345678-1234-1234-1234-123456789abc/history, true",
+            "GET, /api/v1/tracking/SWD-20261023-A1B2C3/events/history, false",
+            "POST, /api/v1/parcels/12345678-1234-1234-1234-123456789abc/events, true"
+    })
+    @DisplayName("Delivery non-stream requests use the response budget even with an SSE Accept header")
+    void deliveryRestUsesResponseTimeout(HttpMethod method, String path, boolean authenticated) throws Exception {
+        deliveryServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                .setBody("{}")
+                .setHeadersDelay(6, TimeUnit.SECONDS));
+
+        var request = webTestClient.method(method).uri(path).accept(MediaType.TEXT_EVENT_STREAM);
+        if (authenticated) {
+            String token = createToken("route-budget-customer", List.of("CUSTOMER"));
+            request.headers(headers -> headers.setBearerAuth(token));
+        }
+
+        request.exchange()
+                .expectStatus().isEqualTo(504)
+                .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectBody()
+                .jsonPath("$.detail").isEqualTo("Downstream service request timed out.")
+                .jsonPath("$.instance").isEqualTo(path);
+
+        RecordedRequest upstream = deliveryServer.takeRequest(3, TimeUnit.SECONDS);
+        assertThat(upstream).isNotNull();
+        assertThat(upstream.getMethod()).isEqualTo(method.name());
+        assertThat(upstream.getPath()).isEqualTo(path);
+        assertThat(deliveryServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/api/v1/tracking/SWD-20261023-A1B2C3/events, false",
+            "/api/v1/parcels/12345678-1234-1234-1234-123456789abc/events, true"
+    })
+    @DisplayName("Each exact SSE GET can return its first event beyond the ordinary response budget")
+    void exactSseRouteAllowsSlowFirstEvent(String path, boolean authenticated) throws Exception {
+        if (authenticated) {
+            webTestClient.get().uri(path)
+                    .accept(MediaType.TEXT_EVENT_STREAM)
+                    .exchange().expectStatus().isUnauthorized();
+            assertThat(deliveryServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
+        }
+        deliveryServer.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_EVENT_STREAM_VALUE)
+                .setBody("data: Parcel status changed\n\n")
+                .setHeadersDelay(6, TimeUnit.SECONDS));
+
+        var request = webTestClient.get().uri(path).accept(MediaType.TEXT_EVENT_STREAM);
+        if (authenticated) {
+            String token = createToken("route-budget-customer", List.of("CUSTOMER"));
+            request.headers(headers -> headers.setBearerAuth(token));
+        }
+        FluxExchangeResult<String> result = request.exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+                .returnResult(String.class);
+        StepVerifier.create(result.getResponseBody())
+                .expectNext("Parcel status changed")
+                .expectComplete()
+                .verify(Duration.ofSeconds(3));
+
+        RecordedRequest upstream = deliveryServer.takeRequest(3, TimeUnit.SECONDS);
+        assertThat(upstream).isNotNull();
+        assertThat(upstream.getPath()).isEqualTo(path);
+        assertThat(upstream.getMethod()).isEqualTo("GET");
+        assertThat(upstream.getHeader(HttpHeaders.AUTHORIZATION) != null).isEqualTo(authenticated);
     }
 
     // =========================================================================

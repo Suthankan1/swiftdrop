@@ -29,7 +29,7 @@ import json
 import re
 import unittest
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 class SyntheticActorFactory:
