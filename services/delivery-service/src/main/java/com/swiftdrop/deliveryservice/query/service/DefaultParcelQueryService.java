@@ -10,6 +10,7 @@ import com.swiftdrop.deliveryservice.query.ParcelQueryService;
 import com.swiftdrop.deliveryservice.query.dto.PagedResponse;
 import com.swiftdrop.deliveryservice.query.dto.ParcelDetailResponse;
 import com.swiftdrop.deliveryservice.query.dto.ParcelStatusHistoryResponse;
+import com.swiftdrop.deliveryservice.query.dto.ParcelStatusGroup;
 import com.swiftdrop.deliveryservice.query.exception.ParcelAccessDeniedException;
 import com.swiftdrop.deliveryservice.security.KeycloakRoleExtractor;
 import com.swiftdrop.deliveryservice.status.StatusHistory;
@@ -154,6 +155,10 @@ public class DefaultParcelQueryService implements ParcelQueryService {
      * Lists parcels authorized for the calling identity (Customer or Merchant).
      */
     public PagedResponse<ParcelDetailResponse> listParcelsForCaller(Jwt jwt, Pageable pageable) {
+        return listParcelsForCaller(jwt, pageable, null);
+    }
+
+    public PagedResponse<ParcelDetailResponse> listParcelsForCaller(Jwt jwt, Pageable pageable, ParcelStatusGroup statusGroup) {
         Objects.requireNonNull(jwt, "jwt cannot be null");
 
         String callerSub = jwt.getSubject();
@@ -162,7 +167,9 @@ public class DefaultParcelQueryService implements ParcelQueryService {
 
         Page<Parcel> parcels;
         if (roles.contains("ADMIN") || roles.contains("DISPATCHER")) {
-            parcels = parcelRepository.findAll(safePageable);
+            parcels = statusGroup == null
+                    ? parcelRepository.findAll(safePageable)
+                    : parcelRepository.findByStatusIn(statusGroup.statuses(), safePageable);
         } else if (roles.contains("MERCHANT")) {
             Object merchantClaim = jwt.getClaim("merchant_id");
             UUID merchantId = null;
@@ -177,14 +184,16 @@ public class DefaultParcelQueryService implements ParcelQueryService {
 
             // Merchants were customers first, so they also keep their own personal bookings.
             if (merchantId != null) {
-                parcels = parcelRepository.findByMerchantIdOrSenderSubOrderByCreatedAtDesc(merchantId, callerSub, safePageable);
+                parcels = statusGroup == null
+                        ? parcelRepository.findByMerchantIdOrSenderSubOrderByCreatedAtDesc(merchantId, callerSub, safePageable)
+                        : parcelRepository.findByMerchantOrSenderAndStatuses(merchantId, callerSub, statusGroup.statuses(), safePageable);
             } else if (callerSub != null) {
-                parcels = parcelRepository.findBySenderSubOrderByCreatedAtDesc(callerSub, safePageable);
+                parcels = parcelsForSender(callerSub, statusGroup, safePageable);
             } else {
                 parcels = Page.empty(safePageable);
             }
         } else if (roles.contains("CUSTOMER") && callerSub != null) {
-            parcels = parcelRepository.findBySenderSubOrderByCreatedAtDesc(callerSub, safePageable);
+            parcels = parcelsForSender(callerSub, statusGroup, safePageable);
         } else {
             parcels = Page.empty(safePageable);
         }
@@ -201,6 +210,13 @@ public class DefaultParcelQueryService implements ParcelQueryService {
     }
 
     // --- Helpers ---
+
+    private Page<Parcel> parcelsForSender(String senderSub, ParcelStatusGroup statusGroup, Pageable pageable) {
+        return statusGroup == null
+                ? parcelRepository.findBySenderSubOrderByCreatedAtDesc(senderSub, pageable)
+                : parcelRepository.findBySenderSubAndStatusIn(senderSub, statusGroup.statuses(), pageable);
+    }
+
 
     private ParcelProjection mapToProjection(Parcel parcel) {
         String activeCourier = assignmentRepository.findByParcelIdAndActiveTrue(parcel.getParcelId())

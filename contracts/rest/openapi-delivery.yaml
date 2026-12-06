@@ -21,6 +21,51 @@ security:
 
 paths:
   /api/v1/parcels:
+    get:
+      summary: List parcels in the calling actor's authorized scope
+      description: Customers receive their own parcels. Merchants also receive their authorized tenant's parcels. Admin and dispatcher reads retain their existing scope. The status group applies before paging and counting, and equal creation times are ordered by descending parcel ID.
+      operationId: listParcels
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 20
+          description: The server limits a page to 100 parcels.
+        - name: statusGroup
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, COMPLETED]
+          description: ACTIVE contains nonterminal parcels. COMPLETED contains DELIVERED and FAILED parcels. Omit to list all available statuses.
+      responses:
+        '200':
+          description: Authorized page and its matching total
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParcelListResponse'
+        '400':
+          description: Invalid pagination or status group
+          content:
+            application/problem+json:
+              schema:
+                $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
+        '401':
+          description: Missing or invalid authentication token
+          content:
+            application/problem+json:
+              schema:
+                $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
     post:
       summary: Book a new parcel delivery
       description: |
@@ -1072,6 +1117,37 @@ components:
         uploadedAt:
           type: string
           format: date-time
+
+    ParcelListResponse:
+      type: object
+      required: [items, currentPage, pageSize, totalElements, totalPages, hasNext, hasPrevious]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ParcelDetailResponse'
+        currentPage:
+          type: integer
+          minimum: 0
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: integer
+          format: int64
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+        hasNext:
+          type: boolean
+        hasPrevious:
+          type: boolean
+        statusGroup:
+          type: string
+          enum: [ACTIVE, COMPLETED]
+          description: Group applied to the results and totals. Omitted for unfiltered lists and by earlier servers.
 
     ParcelDetailResponse:
       type: object
