@@ -44,6 +44,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static com.swiftdrop.communicationsservice.webhook.WebhookEventFixtures.eventWireJson;
+import static com.swiftdrop.communicationsservice.webhook.WebhookEventFixtures.storeValidSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -232,7 +234,8 @@ class WebhookDeliveryPipelineIntegrationTest {
         });
 
         // 1. Ingest event and materialize job
-        WebhookMaterializationResult matResult = materializationService.processLifecycleEvent(event);
+        String originalWireJson = eventWireJson(event);
+        WebhookMaterializationResult matResult = materializationService.processLifecycleEvent(event, originalWireJson);
         assertThat(matResult.newlyPersisted()).isTrue();
         assertThat(matResult.jobsCreatedCount()).isEqualTo(1);
 
@@ -254,6 +257,7 @@ class WebhookDeliveryPipelineIntegrationTest {
         when(httpClient.send(any(WebhookHttpRequest.class))).thenAnswer(inv -> {
             WebhookHttpRequest req = inv.getArgument(0);
             assertThat(req.url()).isEqualTo(DESTINATION_URL);
+            assertThat(req.payloadJson()).isEqualTo(originalWireJson);
             assertThat(req.signatureHeader()).startsWith("t=");
             assertThat(req.signatureHeader()).contains(",v1=");
 
@@ -317,6 +321,7 @@ class WebhookDeliveryPipelineIntegrationTest {
         );
         delivery.setStatus(WebhookDeliveryStatus.PENDING);
         delivery.setNextAttemptAt(testClock.instant());
+        storeValidSnapshot(delivery);
 
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
         when(deliveryRepository.claimDeliveryWithLease(eq(deliveryId), any(), any(), any(), any(), any())).thenReturn(1);
@@ -422,6 +427,7 @@ class WebhookDeliveryPipelineIntegrationTest {
         delivery.setStatus(WebhookDeliveryStatus.EXHAUSTED);
         delivery.setAttemptCount(5);
         delivery.setNextAttemptAt(null);
+        storeValidSnapshot(delivery);
 
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
 
@@ -562,6 +568,7 @@ class WebhookDeliveryPipelineIntegrationTest {
     }
 
     private void allowDirectClaim(WebhookDelivery job) {
+        storeValidSnapshot(job);
         when(deliveryRepository.claimDelivery(eq(job.getDeliveryId()), any(), any(), any(), any())).thenReturn(1);
         when(deliveryRepository.lockClaimedDelivery(eq(job.getDeliveryId()), eq(WebhookDeliveryStatus.PROCESSING), any()))
                 .thenReturn(Optional.of(job));

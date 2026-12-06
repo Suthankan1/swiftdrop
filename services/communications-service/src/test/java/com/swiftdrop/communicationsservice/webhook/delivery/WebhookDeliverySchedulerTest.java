@@ -25,6 +25,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.swiftdrop.communicationsservice.webhook.WebhookEventFixtures.storeValidSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -119,6 +120,7 @@ class WebhookDeliverySchedulerTest {
         );
         delivery.setStatus(WebhookDeliveryStatus.PENDING);
         delivery.setNextAttemptAt(testNow.minusSeconds(10));
+        storeValidSnapshot(delivery);
 
         when(deliveryRepository.findDueDeliveries(eq(WebhookDeliveryStatus.PENDING), eq(testNow), any(Pageable.class)))
                 .thenReturn(List.of(delivery));
@@ -204,6 +206,8 @@ class WebhookDeliverySchedulerTest {
 
         WebhookDelivery d1 = new WebhookDelivery(id1, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, "d1");
         WebhookDelivery d2 = new WebhookDelivery(id2, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, "d2");
+        storeValidSnapshot(d1);
+        storeValidSnapshot(d2);
 
         when(deliveryRepository.findDueDeliveries(eq(WebhookDeliveryStatus.PENDING), eq(testNow), any(Pageable.class)))
                 .thenReturn(List.of(d1, d2));
@@ -388,6 +392,7 @@ class WebhookDeliverySchedulerTest {
         pendingDelivery.setStatus(WebhookDeliveryStatus.PENDING);
         // Next attempt was scheduled 30 seconds ago before process crash
         pendingDelivery.setNextAttemptAt(testNow.minusSeconds(30));
+        storeValidSnapshot(pendingDelivery);
 
         // Create a new scheduler instance simulating post-restart application context
         when(deliveryRepository.lockClaimedDelivery(eq(deliveryId), eq(WebhookDeliveryStatus.PROCESSING), any()))
