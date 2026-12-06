@@ -206,8 +206,8 @@ class RuntimeGateTests(unittest.TestCase):
              patch.object(helper, "check", return_value=True), \
              patch.object(helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
             self.assertEqual(helper.main(), 0)
-        self.assertEqual(run.call_count, 2)
-        initial, readiness = [call.args[0] for call in run.call_args_list]
+        capacity, initial, readiness = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(capacity, [helper.sys.executable, str(helper.HERE / "check_disk_space.py")])
         self.assertNotIn("--wait", initial)
         self.assertIn("--wait", readiness)
         self.assertNotIn("kafka-init", readiness)
@@ -215,9 +215,18 @@ class RuntimeGateTests(unittest.TestCase):
         self.assertIn("frontend", readiness)
         self.assertIn("keycloak", readiness)
 
-    def test_failed_start_is_returned_before_application_readiness(self):
+    def test_low_disk_blocks_local_build(self):
         with patch.object(helper.sys, "argv", ["supabase.py", "start"]), \
              patch.object(helper, "read_env", return_value=values()), \
+             patch.object(helper, "config", return_value={}), \
+             patch.object(helper, "check", return_value=True), \
+             patch.object(helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run:
+            self.assertEqual(helper.main(), 1)
+        run.assert_called_once_with([helper.sys.executable, str(helper.HERE / "check_disk_space.py")])
+
+    def test_failed_start_is_returned_before_application_readiness(self):
+        with patch.object(helper.sys, "argv", ["supabase.py", "start"]), \
+             patch.object(helper, "read_env", return_value={**values(), "SWIFTDROP_IMAGE_TAG": "release"}), \
              patch.object(helper, "config", return_value={}), \
              patch.object(helper, "check", return_value=True), \
              patch.object(helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 17)) as run:

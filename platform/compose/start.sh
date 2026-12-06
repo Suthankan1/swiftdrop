@@ -158,6 +158,7 @@ require_local_database_url KEYCLOAK_DB_URL "${KEYCLOAK_DB_URL:-}" jdbc:postgresq
 IMAGE_TAG="${SWIFTDROP_IMAGE_TAG:-local}"
 BUILD_FLAG=""
 if [ "${IMAGE_TAG}" = "local" ]; then
+  python3 "${SCRIPT_DIR}/check_disk_space.py"
   BUILD_FLAG="--build"
   echo "  [OK] Building images from this checkout (tag: local). The first build takes several minutes."
 else
