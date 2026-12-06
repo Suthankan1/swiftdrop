@@ -49,7 +49,8 @@ public class GeminiClient {
     }
 
     /** Sends the conversation and returns the first candidate's content node ({role, parts}). */
-    public JsonNode generate(String systemInstruction, List<JsonNode> contents, ArrayNode functionDeclarations) {
+    JsonNode generate(String systemInstruction, List<JsonNode> contents, ArrayNode functionDeclarations,
+                      AssistantTurnDeadline deadline) {
         if (!properties.enabled()) {
             throw new GeminiException("The assistant is not configured.", false);
         }
@@ -64,14 +65,13 @@ public class GeminiClient {
 
         URI uri = URI.create(properties.geminiBaseUrl() + "/v1beta/models/" + properties.geminiModel() + ":generateContent");
         HttpRequest request = HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofSeconds(properties.requestTimeoutSeconds()))
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", properties.geminiApiKey())
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
                 .build();
         HttpResponse<String> response;
         try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            response = deadline.send(http, request, Duration.ofSeconds(properties.requestTimeoutSeconds()));
         } catch (IOException e) {
             throw new GeminiException("The AI provider could not be reached.", false);
         } catch (InterruptedException e) {

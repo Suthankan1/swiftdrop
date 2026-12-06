@@ -50,6 +50,7 @@ public class GatewayUpstreamErrorHandlingTest {
     private static MockWebServer authServer;
     private static MockWebServer pricingServer;
     private static MockWebServer deliveryServer;
+    private static MockWebServer assistantServer;
 
     private static RSAKey trustedRsaKey;
     private static String issuerUrl;
@@ -68,6 +69,7 @@ public class GatewayUpstreamErrorHandlingTest {
 
         drainMockServer(pricingServer);
         drainMockServer(deliveryServer);
+        drainMockServer(assistantServer);
     }
 
     private void drainMockServer(MockWebServer server) throws Exception {
@@ -104,6 +106,9 @@ public class GatewayUpstreamErrorHandlingTest {
 
         deliveryServer = new MockWebServer();
         deliveryServer.start();
+
+        assistantServer = new MockWebServer();
+        assistantServer.start();
     }
 
     @AfterAll
@@ -111,6 +116,7 @@ public class GatewayUpstreamErrorHandlingTest {
         if (authServer != null) authServer.shutdown();
         if (pricingServer != null) pricingServer.shutdown();
         if (deliveryServer != null) deliveryServer.shutdown();
+        if (assistantServer != null) assistantServer.shutdown();
     }
 
     @DynamicPropertySource
@@ -122,10 +128,36 @@ public class GatewayUpstreamErrorHandlingTest {
         registry.add("ACCOUNTS_SERVICE_URL", () -> "http://127.0.0.1:54998");
         registry.add("PRICING_SERVICE_URL", () -> pricingServer.url("").toString().replaceAll("/$", ""));
         registry.add("DELIVERY_SERVICE_URL", () -> deliveryServer.url("").toString().replaceAll("/$", ""));
+        registry.add("AI_ASSISTANT_URL", () -> assistantServer.url("").toString().replaceAll("/$", ""));
         // Shorten response-timeout for fast timeout testing
         registry.add("spring.cloud.gateway.server.webflux.httpclient.response-timeout", () -> "1s");
         registry.add("spring.cloud.gateway.httpclient.response-timeout", () -> "1s");
         registry.add("GATEWAY_RESPONSE_TIMEOUT", () -> "1s");
+    }
+
+    @Test
+    void assistantChatGetsItsOwnBudgetAndPreservesUpstreamTimeoutProblem() {
+        assistantServer.enqueue(new MockResponse().setResponseCode(504)
+                .setHeadersDelay(1400, TimeUnit.MILLISECONDS)
+                .setHeader("Content-Type", "application/problem+json")
+                .setBody("{\"title\":\"Assistant turn timed out\",\"status\":504}"));
+
+        webTestClient.post().uri("/api/v1/assistant/chat")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isEqualTo(504)
+                .expectBody().jsonPath("$.title").isEqualTo("Assistant turn timed out");
+    }
+
+    @Test
+    void assistantStatusAndMcpUseTheOrdinaryBudget() {
+        assistantServer.enqueue(new MockResponse().setResponseCode(200).setHeadersDelay(1400, TimeUnit.MILLISECONDS));
+        assistantServer.enqueue(new MockResponse().setResponseCode(200).setHeadersDelay(1400, TimeUnit.MILLISECONDS));
+
+        webTestClient.get().uri("/api/v1/assistant/status")
+                .exchange().expectStatus().isEqualTo(504);
+        webTestClient.post().uri("/api/v1/assistant/mcp")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isEqualTo(504);
     }
 
     private String createToken(String subject, List<String> roles) throws Exception {

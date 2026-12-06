@@ -22,6 +22,9 @@ The assistant cannot book, cancel or change anything.
   messages, each up to 2000 characters, last one from the user) returns `{ "reply": "...", "toolsUsed": [...] }`.
   Anonymous calls are allowed; a bearer token, if sent, is validated and used for `list_my_parcels`.
   The gateway rate-limits these calls per IP because each one costs Gemini tokens.
+  The 23-second turn deadline covers every model round and tool call, including their response bodies. An expired turn
+  returns HTTP 504 so the SPA can answer with SwiftDrop keyword help. The Gateway waits up to 25 seconds for chat.
+  Status and MCP use the ordinary Gateway response budget.
 
 ## MCP (Model Context Protocol)
 
