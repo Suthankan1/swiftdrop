@@ -94,7 +94,7 @@ class KafkaOutboxRelayIT {
 
         DefaultKafkaConsumerFactory<String, String> cf = new DefaultKafkaConsumerFactory<>(consumerProps);
         consumer = cf.createConsumer();
-        embeddedKafkaBroker.consumeFromAnEmbeddedTopic(consumer, TOPIC);
+        embeddedKafkaBroker.consumeFromAnEmbeddedTopic(consumer, true, TOPIC);
     }
 
     @AfterEach
@@ -102,6 +102,7 @@ class KafkaOutboxRelayIT {
         if (consumer != null) {
             consumer.close();
         }
+        outboxEventRepository.deleteAllInBatch();
     }
 
     private Parcel createParcel(UUID parcelId) {
@@ -205,12 +206,17 @@ class KafkaOutboxRelayIT {
         event2.setNextAttemptAt(Instant.now().minusSeconds(2));
         outboxEventRepository.saveAllAndFlush(List.of(event1, event2));
 
-        // Process relay
-        int processed = outboxRelay.processBatch();
-        assertThat(processed).isEqualTo(2);
+        // Commit the predecessor's publication before the next poll can claim its successor.
+        assertThat(outboxRelay.processBatch()).isEqualTo(1);
+        assertThat(outboxEventRepository.findById(event1.getEventId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.PUBLISHED);
+        assertThat(outboxEventRepository.findById(event2.getEventId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.PENDING);
+        assertThat(outboxRelay.processBatch()).isEqualTo(1);
+        assertThat(outboxEventRepository.findById(event2.getEventId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.PUBLISHED);
 
-        // Read records
-        ConsumerRecords<String, String> records = KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(10));
+        ConsumerRecords<String, String> records = KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(10), 2);
         List<ConsumerRecord<String, String>> parcelRecords = new ArrayList<>();
         for (ConsumerRecord<String, String> record : records) {
             if (parcelId.toString().equals(record.key())) {

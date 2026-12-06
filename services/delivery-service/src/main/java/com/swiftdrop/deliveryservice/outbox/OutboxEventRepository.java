@@ -30,13 +30,16 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
      * Uses PostgreSQL native FOR UPDATE SKIP LOCKED to prevent concurrency contention
      * and double-processing across multiple workers.
      *
-     * Orders by aggregate_id, aggregate_version to preserve per-parcel sequence.
+     * Only a parcel's first unpublished event may be claimed. Later versions wait
+     * through retries and dead-letter recovery while other parcels remain eligible.
      */
     @Query(value = """
             SELECT * FROM outbox_events
-            WHERE (status = 'PENDING' AND next_attempt_at <= :now)
-               OR (status = 'IN_FLIGHT' AND claim_expires_at <= :now)
-               OR (status = 'FAILED' AND next_attempt_at <= :now AND attempt_count < :maxAttempts)
+            WHERE (
+                (status = 'PENDING' AND next_attempt_at <= :now)
+                OR (status = 'IN_FLIGHT' AND claim_expires_at <= :now)
+                OR (status = 'FAILED' AND next_attempt_at <= :now AND attempt_count < :maxAttempts)
+            )
               AND NOT EXISTS (
                   SELECT 1 FROM outbox_events earlier
                   WHERE earlier.aggregate_id = outbox_events.aggregate_id
