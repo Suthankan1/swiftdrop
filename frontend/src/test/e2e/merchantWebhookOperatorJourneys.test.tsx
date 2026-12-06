@@ -287,6 +287,23 @@ function renderAcceptanceJourney(auth: AuthContextValue, initialRoute: string) {
 // 3. ACCEPTANCE TEST SUITE
 // ============================================================================
 
+function pagedMerchantOrders(input: RequestInfo | URL, data: MerchantDashboardData) {
+  const url = new URL(String(input))
+  const group = url.searchParams.get('status')
+  const search = url.searchParams.get('q')?.toLowerCase() ?? ''
+  const page = Number(url.searchParams.get('page'))
+  const pageSize = Number(url.searchParams.get('size'))
+  const matching = data.recentOrders.filter(order =>
+    (group === 'ALL' || group === order.currentStatus ||
+      (group === 'ACTIVE' && !['DELIVERED', 'FAILED'].includes(order.currentStatus))) &&
+    [order.trackingNumber, order.parcelId].some(value => value.toLowerCase().includes(search)),
+  )
+  const totalPages = Math.ceil(matching.length / pageSize)
+  return Response.json({ items: matching.slice(page * pageSize, (page + 1) * pageSize),
+    currentPage: page, pageSize, totalElements: matching.length, totalPages,
+    hasNext: page + 1 < totalPages, hasPrevious: page > 0 })
+}
+
 describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -310,6 +327,7 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       )
 
       const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes('/api/v1/merchant/parcels?')) return pagedMerchantOrders(input, mockMerchantADashboard)
         const urlStr = String(input)
         if (urlStr.includes('/graphql')) {
           return new Response(
@@ -354,6 +372,7 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       )
 
       const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes('/api/v1/merchant/parcels?')) return pagedMerchantOrders(input, mockMerchantADashboard)
         if (String(input).includes('/graphql')) {
           return new Response(
             JSON.stringify({ data: { merchantDashboard: mockMerchantADashboard } }),
@@ -373,8 +392,8 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       const activeFilterBtn = screen.getByRole('button', { name: /^in progress/i })
       await user.click(activeFilterBtn)
 
-      expect(screen.getByText('SWD-20261028-A101')).toBeInTheDocument()
-      expect(screen.getByText('SWD-20261028-A102')).toBeInTheDocument()
+      expect(await screen.findByText('SWD-20261028-A101')).toBeInTheDocument()
+      expect(await screen.findByText('SWD-20261028-A102')).toBeInTheDocument()
       expect(screen.queryByText('SWD-20261028-A103')).not.toBeInTheDocument() // DELIVERED
       expect(screen.queryByText('SWD-20261028-A104')).not.toBeInTheDocument() // FAILED
 
@@ -383,16 +402,16 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       await user.click(deliveredFilterBtn)
 
       expect(screen.queryByText('SWD-20261028-A101')).not.toBeInTheDocument()
-      expect(screen.getByText('SWD-20261028-A103')).toBeInTheDocument()
+      expect(await screen.findByText('SWD-20261028-A103')).toBeInTheDocument()
 
       // Reset to ALL
       const allFilterBtn = screen.getByRole('button', { name: /^total business orders /i })
       await user.click(allFilterBtn)
-      expect(screen.getByText('SWD-20261028-A101')).toBeInTheDocument()
+      expect(await screen.findByText('SWD-20261028-A101')).toBeInTheDocument()
       expect(screen.getByText('SWD-20261028-A104')).toBeInTheDocument()
     })
 
-    it('AC-MO-03: Search query matches tracking numbers and dropoff keywords', async () => {
+    it('AC-MO-03: Search query matches tracking references', async () => {
       const merchantAuth = createSyntheticAuth(
         ['MERCHANT'],
         'sub-merchant-tenant-alpha',
@@ -400,6 +419,7 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       )
 
       const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes('/api/v1/merchant/parcels?')) return pagedMerchantOrders(input, mockMerchantADashboard)
         if (String(input).includes('/graphql')) {
           return new Response(
             JSON.stringify({ data: { merchantDashboard: mockMerchantADashboard } }),
@@ -418,7 +438,7 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       const searchInput = screen.getByRole('searchbox', { name: /search orders by tracking number or parcel id/i })
       await user.type(searchInput, 'A102')
 
-      expect(screen.getByText('SWD-20261028-A102')).toBeInTheDocument()
+      expect(await screen.findByText('SWD-20261028-A102')).toBeInTheDocument()
       expect(screen.queryByText('SWD-20261028-A101')).not.toBeInTheDocument()
       expect(screen.queryByText('SWD-20261028-A103')).not.toBeInTheDocument()
     })
@@ -431,6 +451,7 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       )
 
       const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes('/api/v1/merchant/parcels?')) return pagedMerchantOrders(input, mockMerchantADashboard)
         const urlStr = String(input)
         if (urlStr.includes('/graphql')) {
           return new Response(
@@ -1010,6 +1031,12 @@ describe('SwiftDrop Acceptance Suite (N10-QA-03 / Issue #163)', () => {
       }
 
       const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes('/api/v1/merchant/parcels?')) {
+          const tenant = new Headers(init?.headers).get('Authorization')?.includes('tenant-beta')
+            ? mockMerchantBDashboard
+            : mockMerchantADashboard
+          return pagedMerchantOrders(input, tenant)
+        }
         if (String(input).includes('/graphql')) {
           // Inspect if caller header matches tenant beta
           const headers = new Headers(init?.headers)

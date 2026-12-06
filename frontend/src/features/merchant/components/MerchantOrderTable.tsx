@@ -10,6 +10,7 @@ interface MerchantOrderTableProps {
   currentPage: number
   pageSize: number
   totalItems: number
+  totalPages: number
   onPageChange: (newPage: number) => void
   onSelectTracking?: (trackingNumber: string, parcelId: string) => void
   isLoading?: boolean
@@ -22,6 +23,7 @@ export function MerchantOrderTable({
   currentPage,
   pageSize,
   totalItems,
+  totalPages,
   onPageChange,
   onSelectTracking,
   isLoading,
@@ -31,10 +33,7 @@ export function MerchantOrderTable({
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [copyError, setCopyError] = useState(false)
 
-  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize))
-  const page = Math.min(currentPage, totalPages - 1)
-  const startIndex = page * pageSize
-  const pagedOrders = orders.slice(startIndex, startIndex + pageSize)
+  const startIndex = currentPage * pageSize
 
   const handleCopy = async (text: string, id: string) => {
     try {
@@ -81,7 +80,7 @@ export function MerchantOrderTable({
             </tr>
           </thead>
           <tbody role="rowgroup">
-            {pagedOrders.map((order) => {
+            {orders.map((order) => {
               const statusInfo = getStatusPresentation(order.currentStatus)
               const isTrackingCopied = copiedId === `track-${order.parcelId}`
 
@@ -158,21 +157,21 @@ export function MerchantOrderTable({
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => onPageChange(page - 1)}
-              disabled={page === 0 || isLoading}
+              onClick={() => onPageChange(currentPage - 1)}
+              disabled={currentPage === 0 || isLoading}
               aria-label="Previous page"
             >
               ← Previous
             </Button>
             <span className="pagination-current-page" aria-current="page">
-              Page {page + 1} of {totalPages}
+              Page {currentPage + 1} of {totalPages}
             </span>
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => onPageChange(page + 1)}
-              disabled={page >= totalPages - 1 || isLoading}
+              onClick={() => onPageChange(currentPage + 1)}
+              disabled={currentPage >= totalPages - 1 || isLoading}
               aria-label="Next page"
             >
               Next →

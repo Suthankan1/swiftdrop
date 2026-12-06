@@ -794,4 +794,25 @@ public class GatewayBusinessRoutesIntegrationTest {
         RecordedRequest req = deliveryServer.takeRequest(300, TimeUnit.MILLISECONDS);
         assertThat(req).isNull();
     }
+
+    @Test
+    void merchantOrderReadOnlyForwardsAuthorizedBearerCalls() throws Exception {
+        String path = "/api/v1/merchant/parcels?page=1&size=10";
+        webTestClient.get().uri(path).header("X-API-Key", "synthetic-test-key")
+                .exchange().expectStatus().isUnauthorized();
+        String customer = createToken("merchant-read-customer", List.of("CUSTOMER"));
+        webTestClient.get().uri(path).headers(headers -> headers.setBearerAuth(customer))
+                .exchange().expectStatus().isForbidden();
+        assertThat(deliveryServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
+
+        deliveryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE).setBody("{}"));
+        String merchant = createToken("merchant-read-user", List.of("MERCHANT"));
+        webTestClient.get().uri(path).headers(headers -> headers.setBearerAuth(merchant))
+                .exchange().expectStatus().isOk();
+        RecordedRequest upstream = deliveryServer.takeRequest(3, TimeUnit.SECONDS);
+        assertThat(upstream).isNotNull();
+        assertThat(upstream.getPath()).isEqualTo(path);
+        assertThat(upstream.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer " + merchant);
+    }
 }

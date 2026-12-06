@@ -2,6 +2,7 @@ import { getApiGatewayUrl } from '../../../config/env'
 import type {
   MerchantDashboardData,
   MerchantOrderSummaryItem,
+  MerchantOrdersPage,
   ParcelStatus,
 } from './merchantDashboardContracts'
 import {
@@ -46,9 +47,8 @@ export function isMerchantOrderSummaryItem(value: unknown): value is MerchantOrd
     typeof value.trackingNumber === 'string' &&
     value.trackingNumber.trim().length > 0 &&
     isParcelStatus(value.currentStatus) &&
-    typeof value.weightKg === 'number' &&
-    !Number.isNaN(value.weightKg) &&
-    value.weightKg >= 0 &&
+    (value.weightKg === null ||
+      (typeof value.weightKg === 'number' && Number.isFinite(value.weightKg) && value.weightKg >= 0)) &&
     isNonNegativeInteger(value.feeMinorUnits) &&
     typeof value.currency === 'string' &&
     typeof value.createdAt === 'string' &&
@@ -116,6 +116,48 @@ export function createMerchantDashboardApi({
   }
 
   return {
+    async getOrders(params: { page: number; size: number; status: string; search: string }, signal?: AbortSignal): Promise<MerchantOrdersPage> {
+      const token = await resolveAuthToken()
+      signal?.throwIfAborted()
+      const query = new URLSearchParams({
+        page: String(params.page),
+        size: String(params.size),
+        status: params.status,
+      })
+      if (params.search) query.set('q', params.search)
+
+      let response: Response
+      try {
+        response = await request(`${normalizedGateway}/api/v1/merchant/parcels?${query}`, {
+          method: 'GET',
+          headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+          credentials: 'omit',
+          cache: 'no-store',
+          redirect: 'error',
+          signal,
+        })
+      } catch (error) {
+        if (signal?.aborted) throw error
+        throw new MerchantDashboardError('unavailable', 'Order history could not be reached.')
+      }
+      if (response.status === 401) throw new MerchantDashboardError('auth-required', 'Session expired. Please sign in again.', 401)
+      if (response.status === 403) throw new MerchantDashboardError('forbidden', 'Access restricted to approved merchant accounts.', 403)
+      if (!response.ok) throw new MerchantDashboardError('unavailable', 'Order history is unavailable.', response.status)
+
+      let data: unknown
+      try {
+        data = await response.json()
+      } catch {
+        throw new MerchantDashboardError('invalid-response', 'Order history did not return valid JSON.')
+      }
+      if (!isRecord(data) || !Array.isArray(data.items) || !data.items.every(isMerchantOrderSummaryItem) ||
+        data.items.length > params.size || data.currentPage !== params.page || data.pageSize !== params.size ||
+        !isNonNegativeInteger(data.totalElements) || !isNonNegativeInteger(data.totalPages) ||
+        typeof data.hasNext !== 'boolean' || typeof data.hasPrevious !== 'boolean') {
+        throw new MerchantDashboardError('invalid-response', 'Order history response does not match the requested page.')
+      }
+      return data as unknown as MerchantOrdersPage
+    },
     /**
      * Retrieves authoritative merchant operational dashboard from GraphQL Query service via API Gateway.
      * Requires ROLE_MERCHANT and APPROVED status in Accounts service.
