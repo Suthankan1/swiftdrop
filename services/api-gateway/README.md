@@ -71,6 +71,10 @@ Target service URLs are configured via environment variables:
 
 ---
 
+Authenticated merchant order-list reads use a bucket per verified JWT subject. They use the merchant defaults
+of 120 requests per minute and a burst of 20. Machine writes have separate key-based buckets and the existing
+IP-based policy still applies to probes and bearer writes.
+
 Delivery requests use the configured Gateway response timeout (`GATEWAY_RESPONSE_TIMEOUT`, default 5 seconds). An upstream response that does not arrive within that budget returns a sanitized 504. The two exact event-stream GET routes skip this response timeout so Delivery can manage the connection lifetime and heartbeats. The Gateway connection timeout, authentication and SSE limits continue to apply.
 
 ## 4. Keycloak JWT Security & Claims Enforcement

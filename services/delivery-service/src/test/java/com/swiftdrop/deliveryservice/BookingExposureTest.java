@@ -23,7 +23,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = {ReceiptController.class, StatusController.class, AssignmentController.class, ParcelQueryController.class, MerchantOrderQueryController.class, ProofController.class, ParcelSseController.class, ParcelBookingController.class, MerchantParcelBookingController.class, PublicTrackingController.class}))
+@WebMvcTest(excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = {
+        ReceiptController.class, StatusController.class, AssignmentController.class, ParcelQueryController.class,
+        MerchantOrderQueryController.class, ProofController.class, ParcelSseController.class,
+        ParcelBookingController.class, MerchantParcelBookingController.class, PublicTrackingController.class
+}))
 @Import(BookingFoundationSecurity.class)
 class BookingExposureTest {
     @Autowired MockMvc mvc;
