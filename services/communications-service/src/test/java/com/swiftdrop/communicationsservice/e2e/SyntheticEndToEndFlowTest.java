@@ -167,6 +167,9 @@ class SyntheticEndToEndFlowTest {
         delivery.setCorrelationId(syntheticCorrelationId);
 
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.claimDelivery(eq(deliveryId), any(), any(), any(), any())).thenReturn(1);
+        when(deliveryRepository.existsByDeliveryIdAndStatusAndLeaseToken(eq(deliveryId), any(), any())).thenReturn(true);
+        when(deliveryRepository.lockClaimedDelivery(eq(deliveryId), any(), any())).thenReturn(Optional.of(delivery));
 
         // Step 4: Synthetic endpoint returns HTTP 500 error
         when(httpClient.send(any())).thenReturn(new WebhookHttpResponse(500, Map.of(), 120, "Internal Server Error"));

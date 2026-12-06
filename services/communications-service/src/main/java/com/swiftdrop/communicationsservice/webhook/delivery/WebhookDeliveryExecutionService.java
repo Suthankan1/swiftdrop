@@ -185,6 +185,14 @@ public class WebhookDeliveryExecutionService {
      * Main execution workflow for an outbound webhook delivery attempt.
      */
     public WebhookAttemptResult executeDelivery(WebhookDelivery delivery, String payloadJson) {
+        return executeAttempt(delivery, payloadJson, null);
+    }
+
+    public WebhookAttemptResult executeClaimedDelivery(WebhookDelivery delivery, UUID leaseToken) {
+        return executeAttempt(delivery, null, Objects.requireNonNull(leaseToken));
+    }
+
+    private WebhookAttemptResult executeAttempt(WebhookDelivery delivery, String payloadJson, UUID claimedLeaseToken) {
         Objects.requireNonNull(delivery, "delivery cannot be null");
         UUID deliveryId = delivery.getDeliveryId();
 
@@ -229,6 +237,12 @@ public class WebhookDeliveryExecutionService {
             );
         }
 
+        UUID leaseToken = claimedLeaseToken != null ? claimedLeaseToken : claimPendingDelivery(deliveryId);
+        if (!webhookDeliveryRepository.existsByDeliveryIdAndStatusAndLeaseToken(
+                deliveryId, WebhookDeliveryStatus.PROCESSING, leaseToken)) {
+            throw new IllegalStateException("Webhook delivery lease is no longer current");
+        }
+
         // 2. Resolve subscription
         WebhookSubscription subscription = webhookSubscriptionRepository.findById(delivery.getSubscriptionId())
                 .orElse(null);
@@ -240,7 +254,7 @@ public class WebhookDeliveryExecutionService {
                     WebhookOutcomeCategory.CLIENT_ERROR, false, false, null, 0,
                     responseClassifier.sanitize(errorMsg), null
             );
-            WebhookAttempt attempt = inTransaction(() -> persistAttemptAndUpdateDelivery(delivery, classification));
+            WebhookAttempt attempt = inTransaction(() -> persistAttemptAndUpdateDelivery(delivery, leaseToken, classification));
             return new WebhookAttemptResult(deliveryId, attempt.getAttemptId(), delivery.getStatus(),
                     delivery.getAttemptCount(), classification, attempt);
         }
@@ -253,7 +267,7 @@ public class WebhookDeliveryExecutionService {
                     deliveryId, com.swiftdrop.communicationsservice.webhook.service.WebhookSubscriptionService
                             .hostOf(subscription.getHttpsUrl()));
             WebhookResponseClassification classification = responseClassifier.classifyException(ex, 0);
-            WebhookAttempt attempt = inTransaction(() -> persistAttemptAndUpdateDelivery(delivery, classification));
+            WebhookAttempt attempt = inTransaction(() -> persistAttemptAndUpdateDelivery(delivery, leaseToken, classification));
             return new WebhookAttemptResult(deliveryId, attempt.getAttemptId(), delivery.getStatus(),
                     delivery.getAttemptCount(), classification, attempt);
         }
@@ -270,7 +284,7 @@ public class WebhookDeliveryExecutionService {
                     WebhookOutcomeCategory.SECURITY_FAILURE, false, false, null, 0,
                     responseClassifier.sanitize(errorMsg), null
             );
-            WebhookAttempt attempt = inTransaction(() -> persistAttemptAndUpdateDelivery(delivery, classification));
+            WebhookAttempt attempt = inTransaction(() -> persistAttemptAndUpdateDelivery(delivery, leaseToken, classification));
             return new WebhookAttemptResult(deliveryId, attempt.getAttemptId(), delivery.getStatus(),
                     delivery.getAttemptCount(), classification, attempt);
         }
@@ -283,10 +297,7 @@ public class WebhookDeliveryExecutionService {
         // 6. Generate cryptographic signature header
         WebhookSignature signature = webhookSigner.generateSignature(resolvedPayload, plaintextSecret);
 
-        // 7. Transition status to PROCESSING (Optimistic claim in separate transaction)
-        markProcessing(deliveryId);
-
-        // 8. Execute HTTP dispatch OUTSIDE database transaction
+        // 7. Execute HTTP dispatch OUTSIDE database transaction
         int currentAttemptNumber = (delivery.getAttemptCount() != null ? delivery.getAttemptCount() : 0) + 1;
         log.info("Dispatching webhook attempt #{} [deliveryId={}, subscriptionId={}, eventId={}]",
                 currentAttemptNumber, deliveryId, delivery.getSubscriptionId(), delivery.getEventId());
@@ -314,9 +325,9 @@ public class WebhookDeliveryExecutionService {
                 deliveryId, classification.outcomeCategory(), classification.httpStatusCode(),
                 classification.responseTimeMs(), classification.isRetryable());
 
-            // 9. Persist attempt record and update job state atomically IN database transaction
+            // 8. Persist the attempt and update the owned job in one transaction
             final WebhookResponseClassification outcome = classification;
-            WebhookAttempt savedAttempt = inTransaction(() -> persistAttemptAndUpdateDelivery(delivery, outcome));
+            WebhookAttempt savedAttempt = inTransaction(() -> persistAttemptAndUpdateDelivery(delivery, leaseToken, outcome));
 
             if (communicationsMetrics != null) {
                 long durationMs = classification.responseTimeMs() != null
@@ -363,63 +374,45 @@ public class WebhookDeliveryExecutionService {
      */
     @Transactional
     public int recoverStuckProcessingJobs(Duration leaseTimeout) {
-        Instant cutoff = clock.instant().minus(leaseTimeout);
-        List<WebhookDelivery> stuck = webhookDeliveryRepository
-                .findByStatusAndUpdatedAtLessThanEqual(WebhookDeliveryStatus.PROCESSING, cutoff);
-
-        int count = 0;
         Instant now = clock.instant();
-        for (WebhookDelivery delivery : stuck) {
-            log.warn("Recovering stuck PROCESSING delivery job [deliveryId={}, lastUpdated={}]",
-                    delivery.getDeliveryId(), delivery.getUpdatedAt());
-            delivery.setStatus(WebhookDeliveryStatus.PENDING);
-            delivery.setNextAttemptAt(now);
-            delivery.setUpdatedAt(now);
-            webhookDeliveryRepository.save(delivery);
-            count++;
-        }
+        int count = webhookDeliveryRepository.recoverExpiredLeases(
+                WebhookDeliveryStatus.PENDING, WebhookDeliveryStatus.PROCESSING, now, now.minus(leaseTimeout));
         if (communicationsMetrics != null && count > 0) {
             communicationsMetrics.recordWebhookStuckRecovered(count);
         }
         return count;
     }
 
-    /**
-     * Atomically claims a delivery job for processing if it is in PENDING status or has an expired PROCESSING lease.
-     * Returns true if the claim was successfully acquired, false otherwise.
-     */
+    /** Acquires a fresh lease identity so the caller can later prove ownership. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean tryClaimDelivery(UUID deliveryId, Instant leaseCutoff) {
-        Instant now = clock.instant();
-        int updated = webhookDeliveryRepository.claimDeliveryWithLease(
-                deliveryId,
-                WebhookDeliveryStatus.PENDING,
-                WebhookDeliveryStatus.PROCESSING,
-                now,
-                leaseCutoff
-        );
-        return updated > 0;
+    public Optional<UUID> tryClaimDelivery(UUID deliveryId, Instant leaseCutoff) {
+        UUID leaseToken = UUID.randomUUID();
+        int updated = webhookDeliveryRepository.claimDeliveryWithLease(deliveryId, WebhookDeliveryStatus.PENDING,
+                WebhookDeliveryStatus.PROCESSING, clock.instant(), leaseCutoff, leaseToken);
+        return updated == 1 ? Optional.of(leaseToken) : Optional.empty();
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void markProcessing(UUID deliveryId) {
-        webhookDeliveryRepository.findById(deliveryId).ifPresent(d -> {
-            if (d.getStatus() == WebhookDeliveryStatus.PENDING) {
-                d.setStatus(WebhookDeliveryStatus.PROCESSING);
-                d.setUpdatedAt(clock.instant());
-                webhookDeliveryRepository.save(d);
-            }
-        });
+    private UUID claimPendingDelivery(UUID deliveryId) {
+        UUID leaseToken = UUID.randomUUID();
+        int updated = webhookDeliveryRepository.claimDelivery(deliveryId, WebhookDeliveryStatus.PENDING,
+                WebhookDeliveryStatus.PROCESSING, clock.instant(), leaseToken);
+        if (updated != 1) {
+            throw new IllegalStateException("Webhook delivery is no longer pending");
+        }
+        return leaseToken;
     }
 
     /**
-     * Atomically persists the attempt record and advances the delivery job status in PostgreSQL.
+     * Records the attempt and advances the job only when the completing worker still owns it.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public WebhookAttempt persistAttemptAndUpdateDelivery(
             WebhookDelivery delivery,
+            UUID leaseToken,
             WebhookResponseClassification classification) {
         try {
+            var current = webhookDeliveryRepository.lockClaimedDelivery(
+                    delivery.getDeliveryId(), WebhookDeliveryStatus.PROCESSING, leaseToken);
             WebhookAttempt attempt = new WebhookAttempt(
                     UUID.randomUUID(),
                     delivery.getDeliveryId(),
@@ -431,26 +424,34 @@ public class WebhookDeliveryExecutionService {
 
             WebhookAttempt savedAttempt = webhookAttemptRepository.save(attempt);
 
-            int newAttemptCount = (delivery.getAttemptCount() != null ? delivery.getAttemptCount() : 0) + 1;
-            delivery.setAttemptCount(newAttemptCount);
-            delivery.setUpdatedAt(clock.instant());
+            if (current.isEmpty()) {
+                log.debug("Retained attempt from an obsolete webhook lease [deliveryId={}]", delivery.getDeliveryId());
+                webhookDeliveryRepository.findById(delivery.getDeliveryId())
+                        .ifPresent(saved -> copyOutcome(saved, delivery));
+                return savedAttempt;
+            }
+
+            WebhookDelivery activeDelivery = current.get();
+            int newAttemptCount = (activeDelivery.getAttemptCount() != null ? activeDelivery.getAttemptCount() : 0) + 1;
+            activeDelivery.setAttemptCount(newAttemptCount);
+            activeDelivery.setUpdatedAt(clock.instant());
 
             if (classification.isSuccess()) {
-                delivery.setStatus(WebhookDeliveryStatus.SUCCESS);
-                delivery.setNextAttemptAt(null);
+                activeDelivery.setStatus(WebhookDeliveryStatus.SUCCESS);
+                activeDelivery.setNextAttemptAt(null);
             } else if (classification.isRetryable()) {
                 if (newAttemptCount >= dispatchProperties.getMaxAttempts()) {
                     log.warn("Delivery job reached maximum attempts ({}) [deliveryId={}]. Transitioning to EXHAUSTED.",
                             dispatchProperties.getMaxAttempts(), delivery.getDeliveryId());
-                    delivery.setStatus(WebhookDeliveryStatus.EXHAUSTED);
-                    delivery.setNextAttemptAt(null);
+                    activeDelivery.setStatus(WebhookDeliveryStatus.EXHAUSTED);
+                    activeDelivery.setNextAttemptAt(null);
                     if (communicationsMetrics != null) {
                         communicationsMetrics.recordWebhookExhausted();
                     }
                 } else {
-                    delivery.setStatus(WebhookDeliveryStatus.PENDING);
+                    activeDelivery.setStatus(WebhookDeliveryStatus.PENDING);
                     long backoffSeconds = calculateBackoff(newAttemptCount, classification.retryAfterSeconds());
-                    delivery.setNextAttemptAt(clock.instant().plusSeconds(backoffSeconds));
+                    activeDelivery.setNextAttemptAt(clock.instant().plusSeconds(backoffSeconds));
                     log.info("Scheduled retry attempt #{} in {}s [deliveryId={}]",
                             newAttemptCount + 1, backoffSeconds, delivery.getDeliveryId());
                     if (communicationsMetrics != null) {
@@ -461,11 +462,13 @@ public class WebhookDeliveryExecutionService {
                 // Non-retryable error (4xx client error, redirect, or security policy violation)
                 log.warn("Delivery failed with non-retryable outcome ({}) [deliveryId={}]. Transitioning to FAILED.",
                         classification.outcomeCategory(), delivery.getDeliveryId());
-                delivery.setStatus(WebhookDeliveryStatus.FAILED);
-                delivery.setNextAttemptAt(null);
+                activeDelivery.setStatus(WebhookDeliveryStatus.FAILED);
+                activeDelivery.setNextAttemptAt(null);
             }
 
-            webhookDeliveryRepository.save(delivery);
+            activeDelivery.setLeaseToken(null);
+            webhookDeliveryRepository.save(activeDelivery);
+            copyOutcome(activeDelivery, delivery);
             return savedAttempt;
 
         } catch (Exception ex) {
@@ -474,6 +477,12 @@ public class WebhookDeliveryExecutionService {
             throw new WebhookAttemptPersistenceException(
                     "Database failure persisting attempt for delivery " + delivery.getDeliveryId(), ex);
         }
+    }
+
+    private static void copyOutcome(WebhookDelivery source, WebhookDelivery target) {
+        target.setStatus(source.getStatus());
+        target.setAttemptCount(source.getAttemptCount());
+        target.setNextAttemptAt(source.getNextAttemptAt());
     }
 
     /**
