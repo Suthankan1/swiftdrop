@@ -2,11 +2,17 @@ package com.swiftdrop.deliveryservice.outbox;
 
 import com.swiftdrop.deliveryservice.core.Parcel;
 import com.swiftdrop.deliveryservice.core.ParcelRepository;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -14,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
@@ -23,6 +30,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.math.BigDecimal;
@@ -90,6 +98,15 @@ class KafkaOutboxRelayIT {
 
     private Consumer<String, String> consumer;
     private static final String TOPIC = "parcel.lifecycle.v1";
+    private static final String BROKER_STOPPED = "/tmp/swiftdrop-broker-stopped";
+    private static final String BROKER_SUPERVISOR = """
+            while [ ! -x /tmp/testcontainers_start.sh ]; do sleep 0.1; done
+            while true; do
+              /tmp/testcontainers_start.sh
+              touch /tmp/swiftdrop-broker-stopped
+              while [ -e /tmp/swiftdrop-broker-stopped ]; do sleep 0.1; done
+            done
+            """;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
 
     @BeforeEach
@@ -363,7 +380,28 @@ class KafkaOutboxRelayIT {
     }
 
     @Test
-    void redeliversAcknowledgedEventAfterPublisherLosesItsDatabaseCheckpoint() throws Exception {
+    void redeliversAcknowledgedEventAfterBrokerRestartAndPublisherCheckpointLoss() throws Exception {
+        try (KafkaContainer broker = new KafkaContainer("apache/kafka:4.2.1")
+                .withCommand("sh", "-c", BROKER_SUPERVISOR)) {
+            broker.start();
+            String bootstrap = broker.getBootstrapServers();
+            DefaultKafkaProducerFactory<String, String> producerFactory = new DefaultKafkaProducerFactory<>(
+                    Map.of(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap,
+                           ProducerConfig.ACKS_CONFIG, "all",
+                           ProducerConfig.MAX_BLOCK_MS_CONFIG, 10_000),
+                    new StringSerializer(), new StringSerializer());
+            try (Admin admin = Admin.create(Map.of("bootstrap.servers", bootstrap))) {
+                admin.createTopics(List.of(new NewTopic(TOPIC, 3, (short) 1))).all().get(15, TimeUnit.SECONDS);
+                verifyRecoveryAfterRestart(broker, bootstrap, new KafkaTemplate<>(producerFactory));
+            } finally {
+                producerFactory.destroy();
+            }
+        }
+    }
+
+    private void verifyRecoveryAfterRestart(
+            KafkaContainer broker, String bootstrap, KafkaTemplate<String, String> restartKafkaTemplate)
+            throws Exception {
         UUID parcelId = UUID.randomUUID();
         createParcel(parcelId);
         String key = parcelId.toString();
@@ -371,30 +409,42 @@ class KafkaOutboxRelayIT {
         OutboxEvent second = restartFixture(parcelId, 2);
         outboxEventRepository.saveAllAndFlush(List.of(first, second));
 
-        // Persist the real claim and broker receipt, then leave the database checkpoint unwritten.
+        // A real broker acknowledges the event before the database checkpoint is written.
         TransactionTemplate transaction = new TransactionTemplate(transactionManager);
         List<OutboxEvent> claimed = transaction.execute(status -> outboxRelay.claimEvents(Instant.now()));
         assertThat(claimed).extracting(OutboxEvent::getEventId).containsExactly(first.getEventId());
-        // Read the persisted JSONB representation, just as both actual publishers would.
         String firstPayload = claimed.getFirst().getPayload();
         String secondPayload = outboxEventRepository.findById(second.getEventId()).orElseThrow().getPayload();
         String abandonedToken = claimed.getFirst().getClaimedBy();
         Instant sent = Instant.now();
         int prepared = transaction.execute(status -> outboxEventRepository.prepareClaimForSend(
-                first.getEventId(), abandonedToken, sent, sent.plusSeconds(30)));
+                first.getEventId(), abandonedToken, sent, sent.plusSeconds(120)));
         assertThat(prepared).isOne();
-        var originalAck = kafkaTemplate.send(TOPIC, key, firstPayload).get(10, TimeUnit.SECONDS)
+        var originalAck = restartKafkaTemplate.send(TOPIC, key, firstPayload).get(10, TimeUnit.SECONDS)
                 .getRecordMetadata();
 
-        KafkaOutboxRelay replacement = new KafkaOutboxRelay(
-                outboxEventRepository, relayProperties, kafkaTemplate, outboxMetrics);
-        replacement.setTransactionManager(transactionManager);
-        assertThat(replacement.processBatch()).isZero();
+        // Stop only this container's Kafka JVM. Keep its log and published port across the process restart.
+        var stopped = broker.execInContainer("sh", "-ec",
+                "set -- $(ps -o pid,args | awk '/[k]afka[.]Kafka( |$)/ { print $1 }'); "
+                        + "[ \"$#\" -eq 1 ]; kill -KILL \"$1\"");
+        assertThat(stopped.getExitCode()).as("isolated Kafka process receives SIGKILL").isZero();
+        awaitCondition(() -> broker.execInContainer("test", "-e", BROKER_STOPPED).getExitCode() == 0,
+                Duration.ofSeconds(10));
         OutboxEvent abandoned = outboxEventRepository.findById(first.getEventId()).orElseThrow();
         assertThat(abandoned.getStatus()).isEqualTo(OutboxStatus.IN_FLIGHT);
         assertThat(abandoned.getAcknowledgedAt()).isNull();
         assertThat(abandoned.getAttemptCount()).isOne();
 
+        assertThat(broker.execInContainer("rm", BROKER_STOPPED).getExitCode()).isZero();
+        try (Admin restartedAdmin = Admin.create(Map.of("bootstrap.servers", bootstrap))) {
+            assertThat(restartedAdmin.describeTopics(List.of(TOPIC)).allTopicNames().get(30, TimeUnit.SECONDS))
+                    .containsKey(TOPIC);
+        }
+
+        KafkaOutboxRelay replacement = new KafkaOutboxRelay(
+                outboxEventRepository, relayProperties, restartKafkaTemplate, outboxMetrics);
+        replacement.setTransactionManager(transactionManager);
+        assertThat(replacement.processBatch()).isZero();
         abandoned.setClaimExpiresAt(Instant.now().minusSeconds(1));
         outboxEventRepository.saveAndFlush(abandoned);
         assertThat(replacement.processBatch()).isOne();
@@ -408,16 +458,22 @@ class KafkaOutboxRelayIT {
         assertThat(outboxEventRepository.findById(second.getEventId()).orElseThrow().getStatus())
                 .isEqualTo(OutboxStatus.PUBLISHED);
 
-        ConsumerRecords<String, String> records = KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(10), 3);
-        List<ConsumerRecord<String, String>> parcelRecords = new ArrayList<>();
-        records.records(TOPIC).forEach(record -> {
-            if (key.equals(record.key())) parcelRecords.add(record);
-        });
-        assertThat(parcelRecords).extracting(ConsumerRecord::value)
-                .containsExactly(firstPayload, firstPayload, secondPayload);
-        assertThat(parcelRecords).extracting(ConsumerRecord::partition).containsOnly(originalAck.partition());
-        assertThat(parcelRecords).extracting(ConsumerRecord::offset)
-                .containsExactly(originalAck.offset(), originalAck.offset() + 1, originalAck.offset() + 2);
+        TopicPartition partition = new TopicPartition(TOPIC, originalAck.partition());
+        Map<String, Object> properties = Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap,
+                ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+        try (Consumer<String, String> reader = new KafkaConsumer<>(
+                properties, new StringDeserializer(), new StringDeserializer())) {
+            reader.assign(List.of(partition));
+            reader.seek(partition, originalAck.offset());
+            ConsumerRecords<String, String> records = KafkaTestUtils.getRecords(reader, Duration.ofSeconds(10), 3);
+            List<ConsumerRecord<String, String>> parcelRecords = records.records(partition);
+            assertThat(parcelRecords).extracting(ConsumerRecord::key).containsOnly(key);
+            assertThat(parcelRecords).extracting(ConsumerRecord::value)
+                    .containsExactly(firstPayload, firstPayload, secondPayload);
+            assertThat(parcelRecords).extracting(ConsumerRecord::offset)
+                    .containsExactly(originalAck.offset(), originalAck.offset() + 1, originalAck.offset() + 2);
+        }
     }
 
     private OutboxEvent restartFixture(UUID parcelId, long version) {
