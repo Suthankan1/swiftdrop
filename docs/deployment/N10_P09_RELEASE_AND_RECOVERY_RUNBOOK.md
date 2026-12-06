@@ -297,6 +297,8 @@ Cross-system checkpointing is captured via:
   --context "k3d-swiftdrop-local"
 ```
 
+The manifest records the capture interval, earliest and end offsets for each parcel lifecycle partition, committed consumer offsets when present, and aggregate Delivery and Communications counts. It omits broker client and host details. A failed query or unreadable result leaves the previous checkpoint intact. Keep the broker recovery data with its own protected backup copy and reconcile the recovered state against the checkpoint before resuming. The manifest contains metadata and aggregates.
+
 Consistency Model:
 - **At-least-once async messaging with idempotent consumer deduplication.**
 - PostgreSQL, Kafka, and MinIO do not share a distributed two-phase commit.
