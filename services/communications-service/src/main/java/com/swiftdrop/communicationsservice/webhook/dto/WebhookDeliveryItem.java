@@ -1,5 +1,7 @@
 package com.swiftdrop.communicationsservice.webhook.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -13,6 +15,9 @@ public record WebhookDeliveryItem(
         String status,
         int attemptCount,
         Instant lastAttemptAt,
+        Instant createdAt,
+        @JsonInclude(JsonInclude.Include.ALWAYS)
+        Instant latestAttemptAt,
         Integer lastHttpStatusCode,
         Integer lastResponseTimeMs,
         String errorSummary

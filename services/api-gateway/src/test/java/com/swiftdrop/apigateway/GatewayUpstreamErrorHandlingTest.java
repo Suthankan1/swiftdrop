@@ -19,6 +19,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.cloud.gateway.route.RouteLocator;
+import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -45,14 +50,25 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   - Zero leakage of internal service URLs, ports, IPs, or stack traces
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(GatewayUpstreamErrorHandlingTest.UnavailableRoute.class)
 public class GatewayUpstreamErrorHandlingTest {
 
     private static MockWebServer authServer;
     private static MockWebServer pricingServer;
     private static MockWebServer deliveryServer;
+    private static MockWebServer assistantServer;
 
     private static RSAKey trustedRsaKey;
     private static String issuerUrl;
+
+    @TestConfiguration
+    static class UnavailableRoute {
+        @Bean
+        RouteLocator profileConnectionFailure(RouteLocatorBuilder builder) {
+            return builder.routes().route("test-unavailable-profile", route -> route.order(-100)
+                    .path("/api/v1/users/me").uri("http://127.0.0.1:54998")).build();
+        }
+    }
 
     @LocalServerPort
     private int port;
@@ -68,6 +84,7 @@ public class GatewayUpstreamErrorHandlingTest {
 
         drainMockServer(pricingServer);
         drainMockServer(deliveryServer);
+        drainMockServer(assistantServer);
     }
 
     private void drainMockServer(MockWebServer server) throws Exception {
@@ -86,6 +103,10 @@ public class GatewayUpstreamErrorHandlingTest {
         authServer.setDispatcher(new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
+                if ("/api/v1/users/me/access".equals(request.getPath())) {
+                    return new MockResponse().setHeader("Content-Type", "application/json")
+                            .setBody("{\"disabled\":false}");
+                }
                 if ("/realms/swiftdrop/protocol/openid-connect/certs".equals(request.getPath())) {
                     JWKSet jwkSet = new JWKSet(trustedRsaKey.toPublicJWK());
                     return new MockResponse()
@@ -104,6 +125,9 @@ public class GatewayUpstreamErrorHandlingTest {
 
         deliveryServer = new MockWebServer();
         deliveryServer.start();
+
+        assistantServer = new MockWebServer();
+        assistantServer.start();
     }
 
     @AfterAll
@@ -111,6 +135,7 @@ public class GatewayUpstreamErrorHandlingTest {
         if (authServer != null) authServer.shutdown();
         if (pricingServer != null) pricingServer.shutdown();
         if (deliveryServer != null) deliveryServer.shutdown();
+        if (assistantServer != null) assistantServer.shutdown();
     }
 
     @DynamicPropertySource
@@ -118,14 +143,39 @@ public class GatewayUpstreamErrorHandlingTest {
         registry.add("swiftdrop.jwt.jwk-set-uri", () -> authServer.url("/realms/swiftdrop/protocol/openid-connect/certs").toString());
         registry.add("swiftdrop.jwt.issuer-uri", () -> issuerUrl);
         registry.add("swiftdrop.jwt.audience", () -> "swiftdrop-api");
-        // Point accounts service to an unreachable closed port to test connection refusal
-        registry.add("ACCOUNTS_SERVICE_URL", () -> "http://127.0.0.1:54998");
+        registry.add("ACCOUNTS_SERVICE_URL", () -> authServer.url("/").toString());
         registry.add("PRICING_SERVICE_URL", () -> pricingServer.url("").toString().replaceAll("/$", ""));
         registry.add("DELIVERY_SERVICE_URL", () -> deliveryServer.url("").toString().replaceAll("/$", ""));
+        registry.add("AI_ASSISTANT_URL", () -> assistantServer.url("").toString().replaceAll("/$", ""));
         // Shorten response-timeout for fast timeout testing
         registry.add("spring.cloud.gateway.server.webflux.httpclient.response-timeout", () -> "1s");
         registry.add("spring.cloud.gateway.httpclient.response-timeout", () -> "1s");
         registry.add("GATEWAY_RESPONSE_TIMEOUT", () -> "1s");
+    }
+
+    @Test
+    void assistantChatGetsItsOwnBudgetAndPreservesUpstreamTimeoutProblem() {
+        assistantServer.enqueue(new MockResponse().setResponseCode(504)
+                .setHeadersDelay(1400, TimeUnit.MILLISECONDS)
+                .setHeader("Content-Type", "application/problem+json")
+                .setBody("{\"title\":\"Assistant turn timed out\",\"status\":504}"));
+
+        webTestClient.post().uri("/api/v1/assistant/chat")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isEqualTo(504)
+                .expectBody().jsonPath("$.title").isEqualTo("Assistant turn timed out");
+    }
+
+    @Test
+    void assistantStatusAndMcpUseTheOrdinaryBudget() {
+        assistantServer.enqueue(new MockResponse().setResponseCode(200).setHeadersDelay(1400, TimeUnit.MILLISECONDS));
+        assistantServer.enqueue(new MockResponse().setResponseCode(200).setHeadersDelay(1400, TimeUnit.MILLISECONDS));
+
+        webTestClient.get().uri("/api/v1/assistant/status")
+                .exchange().expectStatus().isEqualTo(504);
+        webTestClient.post().uri("/api/v1/assistant/mcp")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue("{}")
+                .exchange().expectStatus().isEqualTo(504);
     }
 
     private String createToken(String subject, List<String> roles) throws Exception {
@@ -287,7 +337,7 @@ public class GatewayUpstreamErrorHandlingTest {
     void downstreamConnectionFailure_Returns503WithoutLeakingDetails() throws Exception {
         String token = createToken("user-1", List.of("CUSTOMER"));
 
-        // ACCOUNTS_SERVICE_URL points to closed port 54998
+        // The profile route points to a closed port after the access check succeeds.
         webTestClient.get()
                 .uri("/api/v1/users/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)

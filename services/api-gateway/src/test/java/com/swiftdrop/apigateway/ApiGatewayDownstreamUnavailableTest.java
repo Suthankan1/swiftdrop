@@ -60,6 +60,10 @@ public class ApiGatewayDownstreamUnavailableTest {
         authServer.setDispatcher(new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
+                if ("/api/v1/users/me/access".equals(request.getPath())) {
+                    return new MockResponse().setHeader("Content-Type", "application/json")
+                            .setBody("{\"disabled\":false}");
+                }
                 if ("/protocol/openid-connect/certs".equals(request.getPath())) {
                     JWKSet jwkSet = new JWKSet(trustedRsaKey.toPublicJWK());
                     return new MockResponse()
@@ -87,7 +91,8 @@ public class ApiGatewayDownstreamUnavailableTest {
         registry.add("devarom.jwt.issuer-uri", () -> issuerUrl);
         registry.add("devarom.jwt.audience", () -> "devarom-api");
         // Point to a local port that is guaranteed closed to simulate downstream unavailable
-        registry.add("ACCOUNTS_SERVICE_URL", () -> "http://127.0.0.1:54999");
+        registry.add("ACCOUNTS_SERVICE_URL", () -> authServer.url("/").toString());
+        registry.add("DELIVERY_SERVICE_URL", () -> "http://127.0.0.1:54999");
     }
 
     private String createValidToken() throws Exception {
@@ -115,7 +120,7 @@ public class ApiGatewayDownstreamUnavailableTest {
         String token = createValidToken();
 
         webTestClient.get()
-                .uri("/api/v1/users/me")
+                .uri("/api/v1/parcels/test-unavailable")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .exchange()
                 .expectStatus().isEqualTo(503)
@@ -125,6 +130,6 @@ public class ApiGatewayDownstreamUnavailableTest {
                 .jsonPath("$.title").isEqualTo("Service Unavailable")
                 .jsonPath("$.status").isEqualTo(503)
                 .jsonPath("$.detail").isEqualTo("Downstream service is currently unavailable.")
-                .jsonPath("$.instance").isEqualTo("/api/v1/users/me");
+                .jsonPath("$.instance").isEqualTo("/api/v1/parcels/test-unavailable");
     }
 }

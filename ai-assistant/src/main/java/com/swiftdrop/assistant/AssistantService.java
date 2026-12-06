@@ -53,6 +53,7 @@ public class AssistantService {
     }
 
     public Reply chat(List<Turn> history, String bearerToken) {
+        AssistantTurnDeadline deadline = new AssistantTurnDeadline(properties.turnTimeout());
         List<JsonNode> contents = new ArrayList<>();
         for (Turn turn : history) {
             ObjectNode content = mapper.createObjectNode();
@@ -65,7 +66,7 @@ public class AssistantService {
         List<String> used = new ArrayList<>();
 
         for (int round = 0; round <= properties.maxToolRounds(); round++) {
-            JsonNode modelContent = gemini.generate(system, contents, declarations);
+            JsonNode modelContent = gemini.generate(system, contents, declarations, deadline);
             List<JsonNode> calls = new ArrayList<>();
             StringBuilder text = new StringBuilder();
             modelContent.path("parts").forEach(part -> {
@@ -73,6 +74,7 @@ public class AssistantService {
                 else if (part.hasNonNull("text") && !part.path("thought").asBoolean(false)) text.append(part.get("text").asText());
             });
             if (calls.isEmpty()) {
+                deadline.check();
                 String answer = text.toString().trim();
                 return new Reply(answer.isEmpty() ? "Sorry, I couldn't put together an answer. Please rephrase your question." : answer, used);
             }
@@ -85,13 +87,14 @@ public class AssistantService {
             for (JsonNode call : calls) {
                 String name = call.path("name").asText("");
                 used.add(name);
-                ObjectNode result = tools.execute(name, call.path("args"), bearerToken);
+                ObjectNode result = tools.execute(name, call.path("args"), bearerToken, deadline);
                 ObjectNode response = parts.addObject().putObject("functionResponse");
                 response.put("name", name);
                 response.set("response", result);
             }
             contents.add(responses);
         }
+        deadline.check();
         log.info("Assistant stopped after {} tool rounds", properties.maxToolRounds());
         return new Reply("That needed more steps than I can take in one answer. Please ask a more specific question.", used);
     }

@@ -1,5 +1,7 @@
 package com.swiftdrop.communicationsservice;
 
+import com.swiftdrop.communicationsservice.client.AccountsMerchantEligibilityClient;
+import com.swiftdrop.communicationsservice.client.ApprovedMerchantTenant;
 import com.swiftdrop.communicationsservice.inbox.ConsumedEvent;
 import com.swiftdrop.communicationsservice.inbox.ConsumedEventId;
 import com.swiftdrop.communicationsservice.inbox.ConsumedEventRepository;
@@ -20,11 +22,28 @@ import com.swiftdrop.communicationsservice.webhook.WebhookAttemptRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDelivery;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryStatus;
+import com.swiftdrop.communicationsservice.webhook.WebhookEventSnapshot;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscription;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscriptionRepository;
+import com.swiftdrop.communicationsservice.webhook.delivery.WebhookDeliveryExecutionService;
+import com.swiftdrop.communicationsservice.webhook.delivery.WebhookOutcomeCategory;
+import com.swiftdrop.communicationsservice.webhook.delivery.WebhookResponseClassification;
+import com.swiftdrop.communicationsservice.webhook.dto.WebhookDeliveryItem;
+import com.swiftdrop.communicationsservice.webhook.dto.WebhookDeliveryLogListResponse;
+import com.swiftdrop.communicationsservice.webhook.failure.TerminalFailureVisibilityService;
+import com.swiftdrop.communicationsservice.webhook.security.WebhookSigningSecretService;
+import com.swiftdrop.communicationsservice.webhook.service.WebhookSubscriptionService;
+import com.swiftdrop.communicationsservice.webhook.validation.WebhookDestinationValidator;
+import com.swiftdrop.communicationsservice.webhook.validation.WebhookEventFilterValidator;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.flywaydb.core.Flyway;
+import org.hibernate.Session;
+import org.hibernate.SessionEventListener;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -32,6 +51,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -39,14 +59,18 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.springframework.dao.DataIntegrityViolationException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -104,11 +128,54 @@ class CommunicationsPersistencePostgresIT {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Autowired
+    private WebhookDeliveryExecutionService webhookExecution;
+
+    @Autowired
+    private TerminalFailureVisibilityService failureVisibility;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "malformed"})
+    void holdsLegacySnapshotWithoutCreatingAnAttempt(String snapshotType) {
+        UUID merchantId = UUID.randomUUID();
+        WebhookSubscription subscription = webhookSubscriptionRepository.saveAndFlush(new WebhookSubscription(
+                null, merchantId, "https://merchant.example.test/held", "parcel.status.changed.v1", "enc:v1:unused"));
+        WebhookDelivery delivery = new WebhookDelivery(null, subscription.getSubscriptionId(), UUID.randomUUID(),
+                UUID.randomUUID(), merchantId, 1, "fixture-digest");
+        if ("malformed".equals(snapshotType)) delivery.setEventSnapshot("{\"payload\":{}}");
+        delivery.setNextAttemptAt(Instant.now().minusSeconds(5));
+        delivery = webhookDeliveryRepository.saveAndFlush(delivery);
+
+        var result = webhookExecution.executeDelivery(delivery);
+
+        assertThat(result.attemptId()).isNull();
+        assertThat(result.isRetryable()).isFalse();
+        WebhookDelivery held = webhookDeliveryRepository.findById(delivery.getDeliveryId()).orElseThrow();
+        assertThat(held.getStatus()).isEqualTo(WebhookDeliveryStatus.FAILED);
+        assertThat(held.getEventId()).isEqualTo(delivery.getEventId());
+        assertThat(held.getEventSnapshot()).isEqualTo(delivery.getEventSnapshot());
+        assertThat(held.getAttemptCount()).isZero();
+        assertThat(held.getLeaseToken()).isNull();
+        assertThat(held.getNextAttemptAt()).isNull();
+        assertThat(webhookDeliveryRepository.findDueDeliveries(
+                WebhookDeliveryStatus.PENDING, Instant.now().plusSeconds(3600),
+                org.springframework.data.domain.PageRequest.of(0, 100)))
+                .extracting(WebhookDelivery::getDeliveryId).doesNotContain(held.getDeliveryId());
+        assertThat(webhookAttemptRepository.findTopByDeliveryIdOrderByAttemptedAtDesc(held.getDeliveryId())).isEmpty();
+        var evidence = failureVisibility.inspectDeliveryFailure(held.getDeliveryId(), merchantId).orElseThrow();
+        assertThat(evidence.sanitizedErrorReason()).isEqualTo(WebhookEventSnapshot.RECOVERY_REASON);
+        assertThat(evidence.lastAttemptAt()).isNull();
+        assertThat(failureVisibility.inspectDeliveryFailure(held.getDeliveryId(), UUID.randomUUID())).isEmpty();
+    }
+
     @Test
-    @DisplayName("A. Flyway applies V1, V2, V3, and V4 migrations cleanly on real PostgreSQL communications_db")
+    @DisplayName("A. Flyway applies V1 through V6 cleanly on real PostgreSQL communications_db")
     void testFlywayMigrationCleanApplication() {
         assertThat(flyway.info().pending()).isEmpty();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("5"); // V5 stores event snapshots
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("6"); // V6 adds distinct webhook lease tokens
         assertThat(jdbc.queryForObject("SELECT current_database()", String.class)).isEqualTo("communications_db");
 
         List<String> tables = jdbc.queryForList("""
@@ -451,6 +518,89 @@ class CommunicationsPersistencePostgresIT {
     }
 
     @Test
+    @Transactional
+    @DisplayName("Webhook history uses four reads for either page size and picks a consistent latest attempt")
+    void webhookHistoryBatchesLatestAttempts() {
+        UUID merchantId = UUID.randomUUID();
+        UUID subscriptionId = UUID.randomUUID();
+        String caller = "webhook-history-owner";
+        WebhookSubscription subscription = new WebhookSubscription(
+                subscriptionId, merchantId, "https://merchant.example.test/webhooks", "parcel.status.changed.v1", "test-ref");
+        webhookSubscriptionRepository.save(subscription);
+
+        Instant firstCreatedAt = Instant.parse("2026-10-24T00:00:00Z");
+        List<WebhookDelivery> jobs = new ArrayList<>();
+        for (int row = 0; row < 101; row++) {
+            WebhookDelivery job = new WebhookDelivery(UUID.randomUUID(), subscriptionId,
+                    UUID.randomUUID(), UUID.randomUUID(), merchantId, 1, "payload_sha256");
+            job.setCreatedAt(firstCreatedAt.plusSeconds(row));
+            jobs.add(job);
+        }
+        webhookDeliveryRepository.saveAll(jobs);
+
+        WebhookDelivery newest = jobs.getLast();
+        Instant latestTime = firstCreatedAt.plusSeconds(180);
+        UUID lowerAttemptId = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        UUID higherAttemptId = UUID.fromString("00000000-0000-4000-8000-000000000002");
+        webhookAttemptRepository.saveAll(List.of(
+                new WebhookAttempt(UUID.randomUUID(), newest.getDeliveryId(), latestTime.minusSeconds(1), 429, 99, "earlier"),
+                new WebhookAttempt(higherAttemptId, newest.getDeliveryId(), latestTime, 502, 17, "latest"),
+                new WebhookAttempt(lowerAttemptId, newest.getDeliveryId(), latestTime, 200, 8, null),
+                new WebhookAttempt(UUID.randomUUID(), jobs.getFirst().getDeliveryId(), latestTime, 202, 19, "older job")
+        ));
+        entityManager.flush();
+        entityManager.clear();
+
+        AccountsMerchantEligibilityClient accounts = mock(AccountsMerchantEligibilityClient.class);
+        when(accounts.resolveApprovedMerchant(caller))
+                .thenReturn(new ApprovedMerchantTenant(merchantId, caller, "Fixture merchant", "APPROVED", true, true));
+        WebhookSubscriptionService history = new WebhookSubscriptionService(
+                webhookSubscriptionRepository, webhookDeliveryRepository, webhookAttemptRepository,
+                mock(WebhookDestinationValidator.class), mock(WebhookEventFilterValidator.class),
+                mock(WebhookSigningSecretService.class), accounts);
+
+        // Count statements on this test's Hibernate Session so background scheduler polls do not skew the total.
+        AtomicInteger preparedStatements = new AtomicInteger();
+        entityManager.unwrap(Session.class).addEventListeners(new SessionEventListener() {
+            @Override
+            public void jdbcPrepareStatementStart() {
+                preparedStatements.incrementAndGet();
+            }
+        });
+
+        WebhookDeliveryLogListResponse single = history.listDeliveries(caller, subscriptionId, 0, 1);
+        assertThat(preparedStatements.getAndSet(0)).isEqualTo(4);
+
+        entityManager.clear();
+        WebhookDeliveryLogListResponse full = history.listDeliveries(caller, subscriptionId, 0, 100);
+        assertThat(preparedStatements.getAndSet(0)).isEqualTo(4);
+
+        assertThat(single.totalElements()).isEqualTo(101);
+        assertThat(full.totalElements()).isEqualTo(101);
+        assertThat(full.deliveries()).hasSize(100);
+        assertThat(single.deliveries()).containsExactly(full.deliveries().getFirst());
+        WebhookDeliveryItem attempted = full.deliveries().getFirst();
+        assertThat(attempted.deliveryId()).isEqualTo(newest.getDeliveryId());
+        assertThat(attempted.createdAt()).isEqualTo(newest.getCreatedAt());
+        assertThat(attempted.latestAttemptAt()).isEqualTo(latestTime);
+        assertThat(attempted.lastAttemptAt()).isEqualTo(latestTime);
+        assertThat(attempted.lastHttpStatusCode()).isEqualTo(502);
+        assertThat(attempted.lastResponseTimeMs()).isEqualTo(17);
+        assertThat(attempted.errorSummary()).isEqualTo("latest");
+
+        assertThat(full.deliveries().subList(1, 100)).allSatisfy(queued -> {
+            assertThat(queued.latestAttemptAt()).isNull();
+            assertThat(queued.lastAttemptAt()).isEqualTo(queued.createdAt());
+            assertThat(queued.lastHttpStatusCode()).isNull();
+        });
+        assertThat(history.listDeliveries(caller, subscriptionId, 1, 100).deliveries())
+                .singleElement().satisfies(item -> {
+                    assertThat(item.deliveryId()).isEqualTo(jobs.getFirst().getDeliveryId());
+                    assertThat(item.lastHttpStatusCode()).isEqualTo(202);
+                });
+    }
+
+    @Test
     @DisplayName("H. Multiple webhook attempts persist with accurate sequence, error summary, and latency")
     void testWebhookMultipleAttemptHistoryAndStateTransitions() {
         UUID merchantId = UUID.randomUUID();
@@ -596,7 +746,8 @@ class CommunicationsPersistencePostgresIT {
                 delivery.getDeliveryId(),
                 WebhookDeliveryStatus.PENDING,
                 WebhookDeliveryStatus.PROCESSING,
-                now
+                now,
+                UUID.randomUUID()
         );
         assertThat(worker1Claim).isEqualTo(1);
 
@@ -605,7 +756,8 @@ class CommunicationsPersistencePostgresIT {
                 delivery.getDeliveryId(),
                 WebhookDeliveryStatus.PENDING,
                 WebhookDeliveryStatus.PROCESSING,
-                now
+                now,
+                UUID.randomUUID()
         );
         assertThat(worker2Claim).isEqualTo(0);
 
@@ -620,7 +772,8 @@ class CommunicationsPersistencePostgresIT {
                 WebhookDeliveryStatus.PENDING,
                 WebhookDeliveryStatus.PROCESSING,
                 now.plusSeconds(300),
-                leaseCutoff
+                leaseCutoff,
+                UUID.randomUUID()
         );
         assertThat(recoveryClaim).isEqualTo(1);
 
@@ -634,6 +787,65 @@ class CommunicationsPersistencePostgresIT {
         List<WebhookDelivery> dueAfterExhaustion = webhookDeliveryRepository.findDueDeliveries(
                 WebhookDeliveryStatus.PENDING, now.plusSeconds(600), org.springframework.data.domain.PageRequest.of(0, 10));
         assertThat(dueAfterExhaustion).extracting(WebhookDelivery::getDeliveryId).doesNotContain(delivery.getDeliveryId());
+    }
+
+    @ParameterizedTest(name = "An earlier worker replies late with success = {0}")
+    @ValueSource(booleans = {false, true})
+    void lateWebhookResultMustPreserveTheReplacementWorkersDecision(boolean lateSuccess) {
+        UUID merchantId = UUID.randomUUID();
+        WebhookSubscription subscription = webhookSubscriptionRepository.saveAndFlush(new WebhookSubscription(
+                null, merchantId, "https://merchant.example.test/lease", "parcel.status.changed.v1", "enc:v1:synthetic"
+        ));
+        UUID jobId = webhookDeliveryRepository.saveAndFlush(new WebhookDelivery(
+                null, subscription.getSubscriptionId(), UUID.randomUUID(), UUID.randomUUID(),
+                merchantId, 1, "lease-regression"
+        )).getDeliveryId();
+        UUID unrelatedId = webhookDeliveryRepository.saveAndFlush(new WebhookDelivery(
+                null, subscription.getSubscriptionId(), UUID.randomUUID(), UUID.randomUUID(),
+                merchantId, 1, "unrelated-job"
+        )).getDeliveryId();
+
+        Instant now = Instant.now();
+        // Each worker keeps the candidate snapshot fetched just before asking for a lease.
+        WebhookDelivery previousWorker = webhookDeliveryRepository.findById(jobId).orElseThrow();
+        UUID previousLease = webhookExecution.tryClaimDelivery(jobId, now.minusSeconds(60)).orElseThrow();
+        assertThat(webhookExecution.tryClaimDelivery(jobId, now.minusSeconds(60))).isEmpty();
+
+        // Cover both direct reclaim and recovery back to pending while the first response is outstanding.
+        if (lateSuccess) {
+            jdbc.update("UPDATE webhook_deliveries SET updated_at = ? WHERE delivery_id = ?",
+                    Timestamp.from(now.minusSeconds(600)), jobId);
+            assertThat(webhookExecution.recoverStuckProcessingJobs(java.time.Duration.ofMinutes(5))).isEqualTo(1);
+            WebhookDelivery recovered = webhookDeliveryRepository.findById(jobId).orElseThrow();
+            assertThat(recovered.getStatus()).isEqualTo(WebhookDeliveryStatus.PENDING);
+            assertThat(recovered.getLeaseToken()).isNull();
+        }
+        WebhookDelivery replacementWorker = webhookDeliveryRepository.findById(jobId).orElseThrow();
+        UUID replacementLease = webhookExecution.tryClaimDelivery(jobId, now.plusSeconds(30)).orElseThrow();
+        assertThat(replacementLease).isNotEqualTo(previousLease);
+        webhookExecution.persistAttemptAndUpdateDelivery(replacementWorker, replacementLease, webhookResult(!lateSuccess));
+        WebhookDelivery expected = webhookDeliveryRepository.findById(jobId).orElseThrow();
+
+        WebhookDelivery unrelated = webhookDeliveryRepository.findById(unrelatedId).orElseThrow();
+        UUID unrelatedLease = webhookExecution.tryClaimDelivery(unrelatedId, now.minusSeconds(60)).orElseThrow();
+        webhookExecution.persistAttemptAndUpdateDelivery(unrelated, unrelatedLease, webhookResult(true));
+        assertThat(webhookDeliveryRepository.findById(unrelatedId).orElseThrow().getStatus())
+                .isEqualTo(WebhookDeliveryStatus.SUCCESS);
+
+        webhookExecution.persistAttemptAndUpdateDelivery(previousWorker, previousLease, webhookResult(lateSuccess));
+        WebhookDelivery afterLateResult = webhookDeliveryRepository.findById(jobId).orElseThrow();
+        assertThat(webhookAttemptRepository.findByDeliveryIdOrderByAttemptedAtDesc(jobId)).hasSize(2);
+        assertThat(afterLateResult.getAttemptCount()).isEqualTo(expected.getAttemptCount());
+        assertThat(afterLateResult.getLeaseToken()).isNull();
+        assertThat(afterLateResult.getStatus()).isEqualTo(expected.getStatus());
+        assertThat(afterLateResult.getNextAttemptAt()).isEqualTo(expected.getNextAttemptAt());
+    }
+
+    private static WebhookResponseClassification webhookResult(boolean success) {
+        return success
+                ? new WebhookResponseClassification(WebhookOutcomeCategory.SUCCESS, true, false, 200, 30, null, null)
+                : new WebhookResponseClassification(WebhookOutcomeCategory.SERVER_ERROR, false, true, 503, 100,
+                        "Synthetic unavailable receiver", null);
     }
 
     @Test

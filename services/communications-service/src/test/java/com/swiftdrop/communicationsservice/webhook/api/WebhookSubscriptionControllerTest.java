@@ -158,9 +158,15 @@ class WebhookSubscriptionControllerTest {
         UUID subId = UUID.randomUUID();
         UUID deliveryId = UUID.randomUUID();
 
+        Instant createdAt = Instant.parse("2026-10-24T00:00:00Z");
+        Instant attemptedAt = createdAt.plusSeconds(45);
         WebhookDeliveryItem item = new WebhookDeliveryItem(
-                deliveryId, UUID.randomUUID(), UUID.randomUUID(), "SUCCESS", 1, Instant.now(), 200, 120, null);
-        WebhookDeliveryLogListResponse response = new WebhookDeliveryLogListResponse(1, List.of(item));
+                deliveryId, UUID.randomUUID(), UUID.randomUUID(), "SUCCESS", 1,
+                attemptedAt, createdAt, attemptedAt, 200, 120, null);
+        WebhookDeliveryItem queued = new WebhookDeliveryItem(
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "PENDING", 0,
+                createdAt, createdAt, null, null, null, null);
+        WebhookDeliveryLogListResponse response = new WebhookDeliveryLogListResponse(2, List.of(item, queued));
 
         when(subscriptionService.listDeliveries(eq(callerSub), eq(subId), anyInt(), anyInt()))
                 .thenReturn(response);
@@ -170,11 +176,18 @@ class WebhookSubscriptionControllerTest {
                         .param("page", "0")
                         .param("size", "20"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(1))
-                .andExpect(jsonPath("$.deliveries", hasSize(1)))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.deliveries", hasSize(2)))
                 .andExpect(jsonPath("$.deliveries[0].deliveryId").value(deliveryId.toString()))
                 .andExpect(jsonPath("$.deliveries[0].status").value("SUCCESS"))
-                .andExpect(jsonPath("$.deliveries[0].lastHttpStatusCode").value(200));
+                .andExpect(jsonPath("$.deliveries[0].lastHttpStatusCode").value(200))
+                .andExpect(jsonPath("$.deliveries[0].lastAttemptAt").value(attemptedAt.toString()))
+                .andExpect(jsonPath("$.deliveries[0].createdAt").value(createdAt.toString()))
+                .andExpect(jsonPath("$.deliveries[0].latestAttemptAt").value(attemptedAt.toString()))
+                .andExpect(jsonPath("$.deliveries[1].lastAttemptAt").value(createdAt.toString()))
+                .andExpect(jsonPath("$.deliveries[1].createdAt").value(createdAt.toString()))
+                .andExpect(jsonPath("$.deliveries[1].latestAttemptAt").hasJsonPath())
+                .andExpect(jsonPath("$.deliveries[1].latestAttemptAt").value(org.hamcrest.Matchers.nullValue()));
     }
 
     @Test
@@ -288,6 +301,7 @@ class WebhookSubscriptionControllerTest {
         UUID deliveryId = UUID.randomUUID();
         UUID eventId = UUID.randomUUID();
         UUID parcelId = UUID.randomUUID();
+        Instant createdAt = Instant.now();
 
         WebhookDeliveryItem item = new WebhookDeliveryItem(
                 deliveryId,
@@ -295,7 +309,9 @@ class WebhookSubscriptionControllerTest {
                 parcelId,
                 "PENDING",
                 0,
-                Instant.now(),
+                createdAt,
+                createdAt,
+                null,
                 null,
                 null,
                 null

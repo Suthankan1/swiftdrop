@@ -73,12 +73,17 @@ public class AssistantTools {
 
     /** Runs a tool and returns a JSON object for the functionResponse. Errors are returned as {error: "..."}. */
     public ObjectNode execute(String name, JsonNode args, String bearerToken) {
+        return execute(name, args, bearerToken, null);
+    }
+
+    ObjectNode execute(String name, JsonNode args, String bearerToken, AssistantTurnDeadline deadline) {
+        if (deadline != null) deadline.check();
         try {
             return switch (name) {
-                case "track_parcel" -> trackParcel(args);
-                case "list_zones" -> listZones();
-                case "get_quote" -> getQuote(args);
-                case "list_my_parcels" -> listMyParcels(bearerToken);
+                case "track_parcel" -> trackParcel(args, deadline);
+                case "list_zones" -> listZones(deadline);
+                case "get_quote" -> getQuote(args, deadline);
+                case "list_my_parcels" -> listMyParcels(bearerToken, deadline);
                 default -> error("Unknown tool.");
             };
         } catch (ToolCallException e) {
@@ -86,12 +91,12 @@ public class AssistantTools {
         }
     }
 
-    private ObjectNode trackParcel(JsonNode args) {
+    private ObjectNode trackParcel(JsonNode args, AssistantTurnDeadline deadline) {
         String tn = args.path("trackingNumber").asText("").trim().toUpperCase(Locale.ROOT);
         if (!TRACKING.matcher(tn).matches()) {
             return error("That is not a valid SwiftDrop tracking number (format SWD-YYYYMMDD-XXXX).");
         }
-        Response r = get(properties.deliveryUrl() + "/api/v1/tracking/" + URLEncoder.encode(tn, StandardCharsets.UTF_8), null);
+        Response r = get(properties.deliveryUrl() + "/api/v1/tracking/" + URLEncoder.encode(tn, StandardCharsets.UTF_8), null, deadline);
         if (r.status == 404) return error("No parcel was found with that tracking number.");
         JsonNode body = r.require();
         ObjectNode out = mapper.createObjectNode();
@@ -109,8 +114,8 @@ public class AssistantTools {
         return out;
     }
 
-    private ObjectNode listZones() {
-        JsonNode body = get(properties.pricingUrl() + "/api/v1/zones", null).require();
+    private ObjectNode listZones(AssistantTurnDeadline deadline) {
+        JsonNode body = get(properties.pricingUrl() + "/api/v1/zones", null, deadline).require();
         ObjectNode out = mapper.createObjectNode();
         ArrayNode zones = out.putArray("zones");
         body.path("zones").forEach(zone -> {
@@ -123,7 +128,7 @@ public class AssistantTools {
         return out;
     }
 
-    private ObjectNode getQuote(JsonNode args) {
+    private ObjectNode getQuote(JsonNode args, AssistantTurnDeadline deadline) {
         String pickup = args.path("pickupZone").asText("").trim().toUpperCase(Locale.ROOT);
         String dropoff = args.path("dropoffZone").asText("").trim().toUpperCase(Locale.ROOT);
         double weight = args.path("weightKg").asDouble(-1);
@@ -147,7 +152,7 @@ public class AssistantTools {
         request.put("widthCm", width);
         request.put("heightCm", height);
         request.put("serviceTier", tier);
-        Response r = post(properties.pricingUrl() + "/api/v1/quotes", request);
+        Response r = post(properties.pricingUrl() + "/api/v1/quotes", request, deadline);
         if (r.status == 400 || r.status == 404 || r.status == 422) {
             return error("Pricing could not price that route or parcel: " + safeDetail(r));
         }
@@ -164,9 +169,9 @@ public class AssistantTools {
         return out;
     }
 
-    private ObjectNode listMyParcels(String bearerToken) {
+    private ObjectNode listMyParcels(String bearerToken, AssistantTurnDeadline deadline) {
         if (bearerToken == null) return error("The user is not signed in, so their parcels cannot be listed.");
-        Response r = get(properties.deliveryUrl() + "/api/v1/parcels?page=0&size=10", bearerToken);
+        Response r = get(properties.deliveryUrl() + "/api/v1/parcels?page=0&size=10", bearerToken, deadline);
         if (r.status == 401 || r.status == 403) return error("The user's session does not allow listing parcels.");
         JsonNode body = r.require();
         ObjectNode out = mapper.createObjectNode();
@@ -211,22 +216,24 @@ public class AssistantTools {
         }
     }
 
-    private Response get(String url, String bearerToken) {
+    private Response get(String url, String bearerToken, AssistantTurnDeadline deadline) {
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(8))
                 .header("Accept", "application/json").GET();
         if (bearerToken != null) b.header("Authorization", "Bearer " + bearerToken);
-        return send(b.build());
+        return send(b.build(), deadline);
     }
 
-    private Response post(String url, JsonNode payload) {
+    private Response post(String url, JsonNode payload, AssistantTurnDeadline deadline) {
         return send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(8))
                 .header("Accept", "application/json").header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload))).build());
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload))).build(), deadline);
     }
 
-    private Response send(HttpRequest request) {
+    private Response send(HttpRequest request, AssistantTurnDeadline deadline) {
         try {
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = deadline == null
+                    ? http.send(request, HttpResponse.BodyHandlers.ofString())
+                    : deadline.send(http, request, request.timeout().orElseThrow());
             return new Response(response.statusCode(), response.body());
         } catch (IOException e) {
             throw new ToolCallException("The SwiftDrop service could not be reached.");
