@@ -10,6 +10,7 @@ Fails closed with nonzero exit code on assertion failure or missing prerequisite
 
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 # Ensure repo root is on sys.path
@@ -17,7 +18,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tests.recovery.models import RecoveryMetadata
 from tests.recovery.runner import RecoveryVerificationRunner
 
 
@@ -43,54 +43,53 @@ def main():
     )
     parser.add_argument(
         "--candidate-sha",
-        default="7c0cc6275044d708422c1b1f9e49d577d95a4c88",
         help="Release candidate Git commit SHA under evaluation",
     )
     parser.add_argument(
         "--backup-set-id",
-        default="backup-drill-20261028-1145",
         help="Backup set identifier from operator recovery drill",
     )
     parser.add_argument(
         "--snapshot-cutoff",
-        default="2026-10-28T05:00:00Z",
         help="Point-in-time snapshot timestamp boundary",
     )
     parser.add_argument(
         "--accounts-target",
-        help="Connection string or pod identifier for accounts_db_drill_recovery",
+        help="Isolated database name accounts_db_drill_recovery",
     )
     parser.add_argument(
         "--pricing-target",
-        help="Connection string or pod identifier for pricing_db_drill_recovery",
+        help="Isolated database name pricing_db_drill_recovery",
     )
     parser.add_argument(
         "--delivery-target",
-        help="Connection string or pod identifier for delivery_db_drill_recovery",
+        help="Isolated database name delivery_db_drill_recovery",
     )
     parser.add_argument(
         "--comms-target",
-        help="Connection string or pod identifier for communications_db_drill_recovery",
+        help="Isolated database name communications_db_drill_recovery",
     )
     parser.add_argument(
         "--keycloak-target",
-        help="Connection string or pod identifier for keycloak_db_drill_recovery",
+        help="Isolated database name keycloak_db_drill_recovery",
     )
 
+    parser.add_argument(
+        "--check-postgres", action="store_true",
+        help="Run read-only psql checks through explicitly configured loopback ports in operator-checkpoint mode",
+    )
     args = parser.parse_args()
-
-    metadata = RecoveryMetadata(
-        candidate_sha=args.candidate_sha,
-        backup_set_id=args.backup_set_id,
-        snapshot_cutoff=args.snapshot_cutoff,
-    )
+    if args.check_postgres and args.mode != "operator-checkpoint":
+        parser.error("--check-postgres requires --mode operator-checkpoint")
 
     runner = RecoveryVerificationRunner(
         mode=args.mode,
-        metadata=metadata,
         output_json=args.output_json,
         output_md=args.output_md,
     )
+    recorded = {name: getattr(args, name) for name in ("candidate_sha", "backup_set_id", "snapshot_cutoff")
+                if getattr(args, name) is not None}
+    runner.metadata = replace(runner.metadata, **recorded)
 
     if args.mode == "offline":
         exit_code, _ = runner.run_mode_a_offline()
@@ -101,6 +100,7 @@ def main():
             delivery_target=args.delivery_target,
             comms_target=args.comms_target,
             keycloak_target=args.keycloak_target,
+            check_postgres=args.check_postgres,
         )
 
     sys.exit(exit_code)
