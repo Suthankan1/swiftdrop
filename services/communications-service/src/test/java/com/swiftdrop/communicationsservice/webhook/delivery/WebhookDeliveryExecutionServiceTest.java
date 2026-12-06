@@ -121,6 +121,12 @@ class WebhookDeliveryExecutionServiceTest {
 
         when(subscriptionRepository.findById(subscriptionId)).thenReturn(Optional.of(subscription));
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.claimDelivery(eq(deliveryId), eq(WebhookDeliveryStatus.PENDING),
+                eq(WebhookDeliveryStatus.PROCESSING), any(), any())).thenReturn(1);
+        when(deliveryRepository.existsByDeliveryIdAndStatusAndLeaseToken(
+                eq(deliveryId), eq(WebhookDeliveryStatus.PROCESSING), any())).thenReturn(true);
+        when(deliveryRepository.lockClaimedDelivery(eq(deliveryId), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(delivery));
         when(secretService.decryptSecret(ENCRYPTED_SECRET)).thenReturn(PLAIN_SECRET);
         when(destinationValidator.validate(DESTINATION_URL)).thenReturn(DESTINATION_URL);
 
@@ -352,19 +358,13 @@ class WebhookDeliveryExecutionServiceTest {
     @Test
     @DisplayName("Recover stuck PROCESSING jobs resets them to PENDING")
     void recoverStuckProcessingJobs_ResetsToPending() {
-        WebhookDelivery stuck = new WebhookDelivery(
-                UUID.randomUUID(), subscriptionId, eventId, parcelId, merchantId, 1, "digest"
-        );
-        stuck.setStatus(WebhookDeliveryStatus.PROCESSING);
-        stuck.setUpdatedAt(Instant.now().minus(Duration.ofMinutes(15)));
-
-        when(deliveryRepository.findByStatusAndUpdatedAtLessThanEqual(eq(WebhookDeliveryStatus.PROCESSING), any(Instant.class)))
-                .thenReturn(List.of(stuck));
+        when(deliveryRepository.recoverExpiredLeases(
+                eq(WebhookDeliveryStatus.PENDING), eq(WebhookDeliveryStatus.PROCESSING), any(), any())).thenReturn(1);
 
         int recovered = executionService.recoverStuckProcessingJobs(Duration.ofMinutes(10));
 
         assertThat(recovered).isEqualTo(1);
-        assertThat(stuck.getStatus()).isEqualTo(WebhookDeliveryStatus.PENDING);
-        verify(deliveryRepository).save(stuck);
+        verify(deliveryRepository).recoverExpiredLeases(
+                eq(WebhookDeliveryStatus.PENDING), eq(WebhookDeliveryStatus.PROCESSING), any(), any());
     }
 }
