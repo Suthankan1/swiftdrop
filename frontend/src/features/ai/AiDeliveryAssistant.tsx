@@ -2,7 +2,8 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncE
 import { Link, useLocation } from 'react-router'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
-import { SparkleIcon } from '../../components/ui/icons'
+import { AssistantLauncher } from '../../components/layout/AssistantLauncher'
+import { isAssistantCollapsedByDefault } from '../../components/layout/navigation'
 import { useModalFocus } from '../../components/ui/useModalFocus'
 import { createDeliveryApi, DeliveryError, isValidTrackingNumber } from '../customer/api/delivery'
 import type { PublicTrackingResponse } from '../customer/api/deliveryContracts'
@@ -224,14 +225,16 @@ function isModalViewport() {
 interface AssistantProps {
   assistantApi?: AssistantApi
   onModalChange?: (modal: boolean) => void
+  initialOpen?: boolean
+  initialCollapsed?: boolean
 }
 
-export function AiDeliveryAssistant({ assistantApi, onModalChange }: AssistantProps = {}) {
+export function AiDeliveryAssistant({ assistantApi, onModalChange, initialOpen = false, initialCollapsed }: AssistantProps = {}) {
   const auth = useContext(AuthContext)
   const getAccessToken = auth?.getAccessToken
   const api = useMemo(() => assistantApi ?? createAssistantApi({ getAccessToken }), [assistantApi, getAccessToken])
   const [mode, setMode] = useState<AssistantMode>('checking')
-  const [isOpen, setIsOpen] = useState(false)
+  const [isOpen, setIsOpen] = useState(initialOpen)
   const [input, setInput] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
   const [messages, setMessages] = useState<AssistantMessage[]>([
@@ -258,12 +261,9 @@ export function AiDeliveryAssistant({ assistantApi, onModalChange }: AssistantPr
   const drawerRef = useModalFocus(isModal, dismiss, { restoreOpener: false })
 
   const location = useLocation()
-  const isOperationalPage =
-    location.pathname.startsWith('/courier') ||
-    location.pathname.startsWith('/dispatcher') ||
-    location.pathname.startsWith('/admin')
+  const isOperationalPage = isAssistantCollapsedByDefault(location.pathname)
 
-  const [isCollapsed, setIsCollapsed] = useState(isOperationalPage)
+  const [isCollapsed, setIsCollapsed] = useState(initialCollapsed ?? isOperationalPage)
   const [lastPath, setLastPath] = useState(location.pathname)
   if (lastPath !== location.pathname) {
     setLastPath(location.pathname)
@@ -358,31 +358,14 @@ export function AiDeliveryAssistant({ assistantApi, onModalChange }: AssistantPr
 
   return (
     <>
-      {/* Floating launcher trigger */}
-      <div className={`ai-assistant-launcher-group${isCollapsed ? ' is-collapsed' : ''}`} inert={isModal}>
-        <button
-          ref={launcherRef}
-          type="button"
-          className={`ai-assistant-launcher${isCollapsed ? ' is-collapsed' : ''}`}
-          onClick={isOpen ? dismiss : () => setIsOpen(true)}
-          aria-label={isOpen ? 'Close Help Assistant' : 'Open Help Assistant'}
-          aria-expanded={isOpen}
-        >
-          <span className="ai-launcher-icon" aria-hidden="true"><SparkleIcon /></span>
-          <span className="ai-launcher-text">Help Assistant</span>
-        </button>
-        {!isOpen && (
-          <button
-            type="button"
-            className="ai-launcher-collapse-toggle"
-            onClick={() => setIsCollapsed((prev) => !prev)}
-            aria-label={isCollapsed ? 'Expand Help Assistant button' : 'Collapse Help Assistant button'}
-            title={isCollapsed ? 'Expand Help Assistant' : 'Collapse Help Assistant'}
-          >
-            <span aria-hidden="true">{isCollapsed ? '◀' : '–'}</span>
-          </button>
-        )}
-      </div>
+      <AssistantLauncher
+        buttonRef={launcherRef}
+        isOpen={isOpen}
+        isCollapsed={isCollapsed}
+        isModal={isModal}
+        onToggle={isOpen ? dismiss : () => setIsOpen(true)}
+        onToggleCollapse={() => setIsCollapsed(previous => !previous)}
+      />
 
       {/* Slide-over Drawer */}
       {isOpen && (

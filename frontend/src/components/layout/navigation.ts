@@ -9,6 +9,10 @@ export const ROLE_PRIORITY: readonly SwiftDropRole[] = [
   'CUSTOMER',
 ] as const
 
+export function isAssistantCollapsedByDefault(pathname: string) {
+  return pathname.startsWith('/courier') || pathname.startsWith('/dispatcher') || pathname.startsWith('/admin')
+}
+
 export interface WorkspaceItem {
   id: string
   role: SwiftDropRole

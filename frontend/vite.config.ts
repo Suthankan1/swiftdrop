@@ -35,9 +35,6 @@ export default defineConfig({
           if (id.includes('/features/customer/')) {
             return 'feature-customer'
           }
-          if (id.includes('/features/ai/')) {
-            return 'feature-ai'
-          }
         },
       },
     },

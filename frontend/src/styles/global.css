@@ -1898,6 +1898,18 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
   outline-offset: 2px;
   box-shadow: 0 0 0 4px var(--focus-gap), 0 0 0 6px var(--focus-keyline), var(--shadow-lg);
 }
+.ai-assistant-load-error {
+  position: fixed;
+  right: var(--space-5);
+  bottom: 80px;
+  max-width: min(20rem, calc(100vw - 2 * var(--space-5)));
+  z-index: 1000;
+  padding: 12px;
+  border: 1px solid var(--sd-danger-border);
+  border-radius: var(--sd-radius-md);
+  background: var(--sd-danger-bg);
+  color: var(--sd-danger-text);
+}
 .ai-launcher-icon { display: inline-flex; line-height: 1; }
 .ai-launcher-icon svg { width: 22px; height: 22px; }
 .ai-launcher-text {
