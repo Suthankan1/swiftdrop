@@ -52,7 +52,7 @@ function useActiveIndicator(dependencyKey: string) {
   return { links, indicator }
 }
 
-function MainNavigation() {
+function MainNavigation({ inert }: { inert: boolean }) {
   const auth = useAuth()
   const location = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -132,7 +132,7 @@ function MainNavigation() {
   return (
     <>
       <div ref={sentinel} className="header-sentinel" aria-hidden="true" />
-      <header className="site-header" data-scrolled={scrolled} data-menu-open={menuOpen} onKeyDown={closeMenu}>
+      <header className="site-header" inert={inert} data-scrolled={scrolled} data-menu-open={menuOpen} onKeyDown={closeMenu}>
       <div className="container header-inner">
         <Link className="brand" to="/" aria-label="SwiftDrop home" onClick={() => setMenuOpen(false)}>
           <BrandMark />
@@ -257,7 +257,7 @@ function canSeeWorkspace(snapshot: AuthSnapshot, role: SwiftDropRole): boolean {
   return snapshot.status !== 'authenticated' || snapshot.roles.includes(role)
 }
 
-function SiteFooter() {
+function SiteFooter({ inert }: { inert: boolean }) {
   const { snapshot } = useAuth()
   const isAuthenticated = snapshot.status === 'authenticated'
   const workspaces = [
@@ -268,7 +268,7 @@ function SiteFooter() {
     ? getAuthorizedWorkspaces(snapshot.roles).filter(workspace => workspace.role !== 'CUSTOMER').map(workspace => ({ to: workspace.path, label: workspace.label }))
     : workspaces
   return (
-    <footer className="site-footer">
+    <footer className="site-footer" inert={inert}>
       <div className="container">
         <div className="footer-grid">
           <div className="footer-about">
@@ -307,6 +307,7 @@ function SiteFooter() {
 
 export function AppLayout() {
   const { pathname } = useLocation()
+  const [assistantModal, setAssistantModal] = useState(false)
   useEffect(() => {
     const main = document.getElementById('main-content')
     if (!main) return
@@ -322,11 +323,11 @@ export function AppLayout() {
   }, [pathname])
   return (
     <div className="app-shell">
-      <a className="skip-link" href="#main-content">Skip to content</a>
-      <MainNavigation />
-      <main id="main-content" className="app-main-content" tabIndex={-1}><Outlet /></main>
-      <SiteFooter />
-      <AiDeliveryAssistant />
+      <a className="skip-link" href="#main-content" inert={assistantModal}>Skip to content</a>
+      <MainNavigation inert={assistantModal} />
+      <main id="main-content" className="app-main-content" tabIndex={-1} inert={assistantModal}><Outlet /></main>
+      <SiteFooter inert={assistantModal} />
+      <AiDeliveryAssistant onModalChange={setAssistantModal} />
     </div>
   )
 }

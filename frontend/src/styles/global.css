@@ -2173,12 +2173,6 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
   z-index: 998;
   animation: fadeIn 0.18s ease-out;
 }
-@media (min-width: 900px) {
-  .ai-assistant-backdrop {
-    background: transparent;
-  }
-}
-
 .admin-nav-button {
   width: 100%;
   justify-content: space-between;

@@ -11,7 +11,11 @@ function canTabTo(control: HTMLElement) {
 }
 
 /** Manages initial focus, keyboard containment and restoration while a panel is modal. */
-export function useModalFocus(active: boolean, onClose: () => void, busy = false) {
+export function useModalFocus(
+  active: boolean,
+  onClose: () => void,
+  { busy = false, restoreOpener = true }: { busy?: boolean; restoreOpener?: boolean } = {},
+) {
   const panel = useRef<HTMLDivElement>(null)
   const state = useRef({ onClose, busy })
 
@@ -23,7 +27,7 @@ export function useModalFocus(active: boolean, onClose: () => void, busy = false
     const node = panel.current
     if (!active || !node) return
     const opener = document.activeElement
-    node.focus()
+    if (!node.contains(opener)) node.focus()
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
@@ -58,9 +62,9 @@ export function useModalFocus(active: boolean, onClose: () => void, busy = false
     document.addEventListener('keydown', handleKeyDown)
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus()
+      if (restoreOpener && opener instanceof HTMLElement && opener.isConnected) opener.focus()
     }
-  }, [active])
+  }, [active, restoreOpener])
 
   return panel
 }
