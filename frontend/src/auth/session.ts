@@ -4,9 +4,10 @@ import type { AuthIntegration, AuthSnapshot, SwiftDropRole } from './contracts'
 import { getApiGatewayUrl, getKeycloakUrl, getKeycloakRealm, getKeycloakClientId, getAppOrigin } from '../config/env'
 
 export type AuthProblem = 'cancelled' | 'invalid-callback' | 'provider-unavailable' | 'session-expired' | null
+export type LogoutStage = 'idle' | 'clearing' | 'provider-pending' | 'provider-unavailable'
 const roles: readonly SwiftDropRole[] = ['CUSTOMER', 'MERCHANT', 'COURIER', 'DISPATCHER', 'ADMIN']
 const anonymous: AuthSnapshot = { status: 'unauthenticated', subject: null, roles: [] }
-export type SessionState = { snapshot: AuthSnapshot; problem: AuthProblem }
+export type SessionState = { snapshot: AuthSnapshot; problem: AuthProblem; logoutStage: LogoutStage }
 
 export type AuthSyncMessage =
   | {
@@ -34,7 +35,9 @@ export interface OidcConfig {
 
 /** One runtime per browser document: init/code exchange must survive StrictMode remounts. */
 export class AuthSession {
-  private state: SessionState = { snapshot: { status: 'loading', subject: null, roles: [] }, problem: null }
+  private state: SessionState = {
+    snapshot: { status: 'loading', subject: null, roles: [] }, problem: null, logoutStage: 'idle',
+  }
   private listeners = new Set<() => void>()
   private initialization?: Promise<void>
   private refresh?: Promise<boolean>
@@ -73,8 +76,8 @@ export class AuthSession {
   }
   getState = () => this.state
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
-  private publish(snapshot: AuthSnapshot, problem: AuthProblem = null) {
-    this.state = { snapshot, problem }
+  private publish(snapshot: AuthSnapshot, problem: AuthProblem = null, logoutStage = this.state.logoutStage) {
+    this.state = { snapshot, problem, logoutStage }
     this.listeners.forEach((listener) => listener())
   }
   private invalidateSession() {
@@ -140,7 +143,7 @@ export class AuthSession {
     const previous = this.state.snapshot
     const generation = this.generation
     const activeRoles = roles.filter((role) => this.client.hasRealmRole(role))
-    this.publish({ status: 'authenticated', subject: claims.sub, roles: activeRoles })
+    this.publish({ status: 'authenticated', subject: claims.sub, roles: activeRoles }, null, 'idle')
     if (
       generation === this.generation &&
       (previous.status !== 'authenticated' || previous.subject !== claims.sub)
@@ -268,18 +271,21 @@ export class AuthSession {
     }
   }
   logout = () => {
-    this.logoutPromise ??= this.endSession()
+    if (!this.logoutPromise) {
+      this.signingOut = true
+      this.logoutPromise = Promise.resolve().then(() => this.endSession())
+    }
     return this.logoutPromise
   }
   private async endSession() {
-    this.signingOut = true
+    this.publish(this.state.snapshot, this.state.problem, 'clearing')
     // Opening /logout directly starts sign-out while the adapter is still restoring the session. Wait for that
     // first, or keycloak-js cannot reach the end-session endpoint and the Keycloak session survives (re-audit F3).
     await this.initialize()
     this.invalidateSession()
     this.peerLoginAllowed = false
     this.broadcast({ type: 'AUTH_SYNC_LOGOUT' })
-    this.publish(anonymous)
+    this.publish(anonymous, null, 'provider-pending')
     try {
       // Keep ID token hint intact so Keycloak automatically proceeds with RP-Initiated logout
       const pending = this.client.logout({ redirectUri: this.postLogoutRedirectUri, logoutMethod: 'POST' })
@@ -288,7 +294,7 @@ export class AuthSession {
       // Logout did not reach Keycloak: stay signed out locally, but let the user sign in again without a reload.
       this.signingOut = false
       this.logoutPromise = undefined
-      this.publish(anonymous, 'provider-unavailable')
+      this.publish(anonymous, 'provider-unavailable', 'provider-unavailable')
     }
     finally { this.clearCredentials() }
   }
