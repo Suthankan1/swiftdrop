@@ -322,6 +322,19 @@ class TestWorkflowPipeline(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertFalse(eligible)
 
+    def test_cd_azure_workflow_prunes_stale_images_safely_before_disk_check(self):
+        """CD deploy must reclaim stale unused images without touching volumes before pulling new images."""
+        cd_wf = WORKFLOWS_DIR / "cd-deploy-azure.yml"
+        self.assertTrue(cd_wf.is_file())
+        text = cd_wf.read_text(encoding="utf-8")
+        data = yaml.safe_load(text)
+        self.assertIsInstance(data, dict)
+        self.assertIn('docker image prune -af --filter "until=24h"', text)
+        self.assertNotIn("system prune", text)
+        self.assertNotIn("volume prune", text)
+        self.assertNotIn("down -v", text)
+        self.assertLess(text.index("docker image prune"), text.index("check_disk_space.py"))
+
 
 if __name__ == "__main__":
     unittest.main()
