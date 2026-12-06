@@ -144,6 +144,94 @@ esac
         self.assertIn("ISOLATED DATABASE RESTORE CHECKS PASSED", proc.stdout)
         self.assertNotIn("Zero silent parcel drops", proc.stdout)
 
+    def test_kafka_checkpoint_records_real_observations_and_refuses_incomplete_capture(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            kubectl = root / "kubectl"
+            kubectl.write_text("""#!/bin/sh
+case "$*" in
+    *"kafka-topics.sh"*"--list"*) printf 'parcel.lifecycle.v1\\nparcel.lifecycle.v1.dlt\\n' ;;
+    *"kafka-topics.sh"*"--describe"*)
+        for topic in parcel.lifecycle.v1 parcel.lifecycle.v1.dlt; do
+            printf 'Topic: %s\\tTopicId: id-%s\\tPartitionCount: 3\\tReplicationFactor: 1\\tConfigs: \\n' "$topic" "$topic"
+            for partition in 0 1 2; do
+                printf '\\tTopic: %s\\tPartition: %s\\tLeader: 1\\tReplicas: 1\\tIsr: 1\\tElr: \\tLastKnownElr: \\n' "$topic" "$partition"
+            done
+        done ;;
+    *"kafka-get-offsets.sh"*"earliest"*)
+        printf 'parcel.lifecycle.v1:0:1\\nparcel.lifecycle.v1:1:0\\nparcel.lifecycle.v1:2:0\\n'
+        printf 'parcel.lifecycle.v1.dlt:0:0\\nparcel.lifecycle.v1.dlt:1:0\\n'
+        if [ "$CHECKPOINT_CONTROL" = missing_partition ]; then
+            echo "Skip getting offsets for topic-partition parcel.lifecycle.v1.dlt-2" >&2
+        else
+            printf 'parcel.lifecycle.v1.dlt:2:0\\n'
+        fi ;;
+    *"kafka-get-offsets.sh"*"latest"*)
+        printf 'parcel.lifecycle.v1:0:4\\nparcel.lifecycle.v1:1:0\\nparcel.lifecycle.v1:2:0\\n'
+        printf 'parcel.lifecycle.v1.dlt:0:0\\nparcel.lifecycle.v1.dlt:1:0\\n'
+        if [ "$CHECKPOINT_CONTROL" = missing_partition ]; then
+            echo "Skip getting offsets for topic-partition parcel.lifecycle.v1.dlt-2" >&2
+        else
+            printf 'parcel.lifecycle.v1.dlt:2:0\\n'
+        fi ;;
+    *"kafka-consumer-groups.sh"*)
+        if [ "$CHECKPOINT_CONTROL" = malformed ]; then
+            printf 'Error: broker query was not executed\\n'
+        else
+            printf 'GROUP TOPIC PARTITION CURRENT-OFFSET LOG-END-OFFSET LAG CONSUMER-ID HOST CLIENT-ID\\n'
+            printf 'reader parcel.lifecycle.v1 0 3 4 1 consumer-private /192.0.2.10 diagnostics-private\\n'
+        fi ;;
+    *"delivery_db"*) printf '3|2|4\\n' ;;
+    *"communications_db"*)
+        if [ "$CHECKPOINT_CONTROL" = error ]; then
+            echo "synthetic private database diagnostic" >&2
+            exit 17
+        fi
+        printf '2|1|1\\n' ;;
+    *) exit 18 ;;
+esac
+""", encoding="utf-8")
+            kubectl.chmod(0o700)
+            env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "CHECKPOINT_CONTROL": "ok"}
+            command = [str(BACKUP_KAFKA), "--backup-dir", str(root), "--backup-id", "test-checkpoint"]
+            record = root / "test-checkpoint" / "kafka-checkpoint.json"
+
+            result = subprocess.run(command, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            original = record.read_text(encoding="utf-8")
+            evidence = json.loads(original)
+            self.assertEqual(len(evidence["kafka_partition_offsets"]), 6)
+            self.assertEqual(evidence["kafka_partition_offsets"][0], {
+                "topic": "parcel.lifecycle.v1", "partition": 0, "earliest_offset": 1, "end_offset": 4,
+            })
+            self.assertEqual(evidence["kafka_consumer_offsets"], [{
+                "group": "reader", "topic": "parcel.lifecycle.v1", "partition": 0, "committed_offset": 3,
+            }])
+            self.assertEqual(evidence["delivery_outbox"]["max_aggregate_version"], 4)
+            self.assertEqual(evidence["communications_inbox"]["durable_webhook_deliveries"], 1)
+            self.assertNotIn("diagnostics-private", original)
+            self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+            for control in ("error", "malformed", "missing_partition"):
+                with self.subTest(control=control):
+                    result = subprocess.run(command, env={**env, "CHECKPOINT_CONTROL": control},
+                                            capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("No checkpoint was recorded", result.stderr)
+                    self.assertNotIn("synthetic private database diagnostic", result.stderr)
+                    self.assertNotIn("Skip getting offsets", result.stderr)
+                    self.assertEqual(record.read_text(encoding="utf-8"), original)
+
+    def test_kafka_checkpoint_rejects_missing_fixture_without_querying_a_cluster(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            result = subprocess.run(
+                [str(BACKUP_KAFKA), "--context", "unapproved", "--fixture", str(root / "missing.json"),
+                 "--backup-dir", str(root)], capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("fixture is missing", result.stderr)
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_verify_backup_rejects_missing_directory(self):
         """Negative test: verify-backup fails closed when directory does not exist."""
         proc = subprocess.run(
