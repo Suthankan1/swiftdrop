@@ -76,6 +76,47 @@ class RestContractRegressionTest(unittest.TestCase):
         self.assertIn("code", props, "ProblemDetail must specify machine-readable 'code'")
         self.assertIn("invalidParameters", props, "ProblemDetail must specify 'invalidParameters'")
 
+    def test_accounts_admin_lists_document_access_paging_and_filters(self):
+        accounts = self.specs["openapi-accounts.yaml"]
+        components = accounts["components"]
+        shared_params = components["parameters"]
+        self.assertEqual(shared_params["AdminListPage"]["schema"],
+                         {"type": "integer", "minimum": 0, "default": 0})
+        self.assertEqual(shared_params["AdminListSize"]["schema"],
+                         {"type": "integer", "minimum": 1, "maximum": 50, "default": 20})
+
+        lists = {
+            "users": ("AdminUser", {"q"}),
+            "staff": ("AdminStaff", {"staffRole", "businessStatus", "assignedZone"}),
+            "merchants": ("AdminMerchant", {"status"}),
+        }
+        for path, (name, filters) in lists.items():
+            with self.subTest(path=path):
+                operation = accounts["paths"][f"/api/v1/admin/{path}"]["get"]
+                self.assertEqual(operation["security"], [{"BearerAuth": []}])
+                self.assertIn("ADMIN", operation["description"])
+                self.assertEqual(
+                    {param.get("name", param.get("$ref")) for param in operation["parameters"]},
+                    filters | {"#/components/parameters/AdminListPage", "#/components/parameters/AdminListSize"},
+                )
+                responses = operation["responses"]
+                self.assertTrue({"200", "400", "401", "403"} <= responses.keys())
+                ok = responses["200"]
+                self.assertEqual(ok["headers"]["Cache-Control"]["schema"]["enum"], ["no-store"])
+                self.assertEqual(ok["content"]["application/json"]["schema"]["$ref"],
+                                 f"#/components/schemas/{name}Page")
+
+        schemas = components["schemas"]
+        self.assertEqual(set(schemas["AdminListPageMetadata"]["required"]),
+                         {"page", "size", "totalElements", "totalPages", "first", "last"})
+        for name, optional_identity_fields in (
+            ("AdminUserListItem", ("enabled", "staffProfileId")),
+            ("AdminStaffListItem", ("accountProfileId", "assignedZone")),
+        ):
+            for field in optional_identity_fields:
+                self.assertIn(field, schemas[name]["required"])
+                self.assertTrue(schemas[name]["properties"][field]["nullable"])
+
     def test_customer_booking_endpoint_contract(self):
         """POST /api/v1/parcels must conform to approved Customer booking contract."""
         delivery = self.specs["openapi-delivery.yaml"]
