@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useMerchantDialog } from './useMerchantDialog'
 import { Button } from '../../../components/ui/Button'
-import type { ApiKeyScope, CreateApiKeyRequest } from '../api/credentialsContracts'
-import { PERMITTED_API_KEY_SCOPES } from '../api/credentials'
+import type { CreateApiKeyRequest } from '../api/credentialsContracts'
 
 interface ApiKeyCreateFormModalProps {
   isOpen: boolean
@@ -12,11 +11,7 @@ interface ApiKeyCreateFormModalProps {
   onSubmit: (request: CreateApiKeyRequest) => Promise<void>
 }
 
-const SCOPE_DESCRIPTIONS: Record<ApiKeyScope, string> = {
-  'parcels:create': 'Create and book delivery orders via automated REST API',
-  'parcels:read': 'Query and track delivery statuses and parcel details',
-  'webhooks:manage': 'Configure and inspect webhook delivery event destinations',
-}
+const BOOKING_PERMISSION = 'parcels:create'
 
 export function ApiKeyCreateFormModal({
   isOpen,
@@ -27,17 +22,10 @@ export function ApiKeyCreateFormModal({
 }: ApiKeyCreateFormModalProps) {
   const dialog = useMerchantDialog(isOpen, onClose, isSubmitting)
   const [name, setName] = useState('')
-  const [scopes, setScopes] = useState<ApiKeyScope[]>(['parcels:create', 'parcels:read'])
   const [expiresInDays, setExpiresInDays] = useState<number>(90)
   const [validationError, setValidationError] = useState<string | null>(null)
 
   if (!isOpen) return null
-
-  function handleScopeToggle(scope: ApiKeyScope) {
-    setScopes((prev) =>
-      prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]
-    )
-  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -52,10 +40,6 @@ export function ApiKeyCreateFormModal({
       setValidationError('Key name must be 100 characters or fewer.')
       return
     }
-    if (scopes.length === 0) {
-      setValidationError('Select at least one permitted scope for this key.')
-      return
-    }
     if (isNaN(expiresInDays) || expiresInDays < 1 || expiresInDays > 365) {
       setValidationError('Expiration must be between 1 and 365 days.')
       return
@@ -63,7 +47,7 @@ export function ApiKeyCreateFormModal({
 
     await onSubmit({
       name: trimmedName,
-      scopes,
+      scopes: [BOOKING_PERMISSION],
       expiresInDays,
     })
   }
@@ -124,27 +108,11 @@ export function ApiKeyCreateFormModal({
             />
           </div>
 
-          <fieldset className="form-field">
-            <legend className="form-label">
-              Permission Scopes <span className="required-indicator">*</span>
-            </legend>
-            <div className="scopes-checklist">
-              {PERMITTED_API_KEY_SCOPES.map((scope) => (
-                <label key={scope} className="scope-checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={scopes.includes(scope)}
-                    onChange={() => handleScopeToggle(scope)}
-                    disabled={isSubmitting}
-                  />
-                  <div>
-                    <code>{scope}</code>
-                    <span className="scope-description">{SCOPE_DESCRIPTIONS[scope]}</span>
-                  </div>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <div className="form-field">
+            <p className="form-label">Permission</p>
+            <code>{BOOKING_PERMISSION}</code>
+            <span className="field-hint">Create delivery orders with the Merchant Orders API.</span>
+          </div>
 
           <div className="form-field">
             <label htmlFor="api-key-expiration" className="form-label">
