@@ -63,4 +63,4 @@ npm test -- src/test/e2e/customerCourierJourneys.test.tsx --run
 
 The strict runner returns success only after both named live tests execute and pass with zero skips and the report records the setup, parcel lifecycle, authorization and identity cleanup checkpoints. Missing opt-in, unavailable dependencies, skipped setup, zero tests or missing checkpoints return a nonzero exit. Inspect `requestedMode`, `executionMode`, `outcome`, `setupStatus`, `missingChecks` and `missingCheckpoints` in the report. A blocked or failed live run does not fall back to the fixture suite.
 
-Live HTTP coverage here includes role-bound setup, booking, assignment, guarded transitions, proof, public tracking, receipt, history and route authorization. Browser SSE, broker receipt and provider logout have separate verification.
+Live HTTP coverage here includes role-bound setup, booking, assignment, guarded transitions, proof, public tracking, receipt, history and route authorization. Set `SWIFTDROP_LIVE_ASSISTANT=1` when the disposable profile includes the assistant and a public status check is required. Browser SSE, broker receipt and provider logout have separate verification.

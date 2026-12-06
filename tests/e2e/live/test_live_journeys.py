@@ -317,8 +317,12 @@ class LiveJourneys(unittest.TestCase):
         self.assertEqual(call("GET", f"{GW}/api/v1/parcels?page=0&size=5")[0], 401)
         self.assertEqual(call("GET", f"{GW}/api/v1/admin/users", t["customer"])[0], 403)
         self.assertEqual(call("POST", f"{GW}/api/v1/assignments", t["customer"], {})[0], 403)
-        self.assertEqual(call("GET", f"{GW}/api/v1/assistant/status")[0], 200)
         self.checkpoints.add("route_authorization")
+        if os.environ.get("SWIFTDROP_LIVE_ASSISTANT") == "1":
+            status, body, _ = call("GET", f"{GW}/api/v1/assistant/status")
+            self.assertEqual(status, 200, "assistant status was requested for this profile")
+            self.assertIsInstance(body.get("enabled") if isinstance(body, dict) else None, bool)
+            self.checkpoints.add("assistant_status")
 
 
 if __name__ == "__main__":

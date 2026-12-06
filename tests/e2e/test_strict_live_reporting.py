@@ -13,13 +13,13 @@ else:
 
 
 class TestStrictLiveReporting(unittest.TestCase):
-    def run_report(self, test_case):
+    def run_report(self, test_case, *, assistant=False):
         with tempfile.TemporaryDirectory() as directory:
             report_file = Path(directory) / "report.json"
             with (
                 patch.object(runner, "REPORT_FILE", report_file),
                 patch.object(runner, "load_live_case", return_value=test_case),
-                patch.dict(runner.os.environ, {"SWIFTDROP_LIVE_E2E": "1"}),
+                patch.dict(runner.os.environ, {"SWIFTDROP_LIVE_E2E": "1", "SWIFTDROP_LIVE_ASSISTANT": "1" if assistant else "0"}),
                 redirect_stdout(StringIO()),
                 redirect_stderr(StringIO()),
             ):
@@ -88,6 +88,21 @@ class TestStrictLiveReporting(unittest.TestCase):
         self.assertEqual(report["totalTests"], 2)
         self.assertTrue(report["passed"])
         self.assertEqual(report["missingCheckpoints"], [])
+
+    def test_requested_assistant_status_requires_a_separate_checkpoint(self):
+        class CoreOnlyResult(unittest.TestCase):
+            checkpoints = {"actor_setup", "identity_cleanup", "route_authorization", "parcel_lifecycle"}
+
+            def test_full_delivery_journey(self):
+                pass
+
+            def test_access_rules_hold_on_the_real_stack(self):
+                pass
+
+        status, report = self.run_report(CoreOnlyResult, assistant=True)
+        self.assertEqual(status, 1)
+        self.assertTrue(report["assistantStatusRequested"])
+        self.assertEqual(report["missingCheckpoints"], ["assistant_status"])
 
     def test_failed_business_assertion_is_not_a_skipped_setup(self):
         class BusinessFailure(unittest.TestCase):

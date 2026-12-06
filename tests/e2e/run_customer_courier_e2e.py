@@ -56,6 +56,10 @@ def run_live_suite(report: dict) -> int:
         write_report(report)
         return 1
 
+    assistant_requested = os.environ.get("SWIFTDROP_LIVE_ASSISTANT") == "1"
+    required_checkpoints = LIVE_CHECKPOINTS
+    if assistant_requested:
+        required_checkpoints = required_checkpoints | {"assistant_status"}
     test_case = load_live_case()
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(test_case)
     started = time.monotonic()
@@ -67,7 +71,7 @@ def run_live_suite(report: dict) -> int:
         result.wasSuccessful()
         and not result.skipped
         and LIVE_CHECKS.issubset(result.passed_checks)
-        and LIVE_CHECKPOINTS.issubset(checkpoints)
+        and required_checkpoints.issubset(checkpoints)
     )
     outcome = "BLOCKED"
     if passed:
@@ -77,6 +81,7 @@ def run_live_suite(report: dict) -> int:
 
     report.update(
         executionMode="LIVE_SERVICES",
+        assistantStatusRequested=assistant_requested,
         serviceStatus=getattr(test_case, "service_status", {}),
         setupStatus="PASSED" if setup_passed else "FAILED",
         totalTests=result.testsRun,
@@ -92,7 +97,7 @@ def run_live_suite(report: dict) -> int:
         errorChecks=[test.id() for test, _ in result.errors],
         skippedChecks=[test.id() for test, _ in result.skipped],
         missingChecks=sorted(LIVE_CHECKS.difference(result.passed_checks)),
-        missingCheckpoints=sorted(LIVE_CHECKPOINTS.difference(checkpoints)),
+        missingCheckpoints=sorted(required_checkpoints.difference(checkpoints)),
     )
     print(f"Live journey {report['outcome'].lower()}. Tests executed: {result.testsRun}.")
     write_report(report)
