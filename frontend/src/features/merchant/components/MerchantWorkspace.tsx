@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import { useAuth } from '../../../auth/context'
+import { FeedbackState } from '../../../components/ui/FeedbackState'
 import { Outlet } from 'react-router'
 import { MerchantNav } from './MerchantNav'
 
@@ -19,7 +20,9 @@ function MerchantSections() {
           <MerchantNav />
         </div>
       </div>
-      <Outlet context={{ statusFilter, setStatusFilter, searchQuery, setSearchQuery, currentPage, setCurrentPage }} />
+      <Suspense fallback={<FeedbackState title="Loading section" tone="loading">Opening this page…</FeedbackState>}>
+        <Outlet context={{ statusFilter, setStatusFilter, searchQuery, setSearchQuery, currentPage, setCurrentPage }} />
+      </Suspense>
     </div>
   )
 }
