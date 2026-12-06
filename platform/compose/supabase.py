@@ -305,6 +305,9 @@ def main():
             return 1
         command = compose_command(path) + ["up", "-d"]
         if values.get("SWIFTDROP_IMAGE_TAG", "local") == "local":
+            capacity = subprocess.run([sys.executable, str(HERE / "check_disk_space.py")])
+            if capacity.returncode:
+                return capacity.returncode
             command.append("--build")
         # Start infrastructure initializers as well as applications. Successful one-shot
         # jobs exit 0, so wait for the long-running services separately.

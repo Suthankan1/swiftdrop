@@ -100,6 +100,7 @@ Per `docs/architecture/DATA_OWNERSHIP.md`, every business service strictly owns 
 
 - **Docker Engine / Desktop:** >= 26.0 (Compose v2 / v5 supported).
 - **Architecture:** Linux ARM64 (Apple Silicon natively supported) and AMD64.
+- **Free disk space:** Azure CD checks the VM root filesystem before deployment. Compose source builds check the local host root filesystem. Both require at least 4 GiB free at startup. If blocked, inspect `df -h /` and `docker system df`. Docker Desktop and remote engines may have separate storage limits.
 - **Measured Docker Allocation:** 4 CPUs, ~4.06 GiB RAM.
 - **JVM Ergonomics & Memory Tuning:**
   To guarantee stability on hosts with 4.06 GiB RAM, all Java services enforce conservative container heap constraints:

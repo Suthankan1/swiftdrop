@@ -61,6 +61,9 @@ jobs:
           TAG_SHORT="${CUSTOM_TAG:-$(echo "${DEPLOY_SHA}" | cut -c1-7)}"
           echo "Connecting to ${VM_USER}@${VM_HOST} to deploy tag: ${TAG_SHORT} (commit ${DEPLOY_SHA})..."
 
+          # Check the VM before changing its checkout or arming rollback.
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_rsa "${VM_USER}@${VM_HOST}" python3 - < platform/compose/check_disk_space.py
+
           ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_rsa "${VM_USER}@${VM_HOST}" bash -s -- "${DEPLOY_SHA}" "${TAG_SHORT}" "${SMTP_USER}" "${SMTP_PASSWORD}" "${SMTP_FROM}" << 'EOF'
             set -euo pipefail
             DEPLOY_SHA="$1"
