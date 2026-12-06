@@ -14,9 +14,10 @@ COPY contracts/grpc contracts/grpc
 COPY shared/proto-contracts shared/proto-contracts
 COPY shared/security-adapter shared/security-adapter
 
-# Build and install shared monorepo dependencies into local Maven cache
+# Bootstrap the pinned Maven distribution with one retry before building shared dependencies.
 RUN chmod +x shared/proto-contracts/mvnw && \
     chmod +x shared/security-adapter/mvnw && \
+    (cd shared/proto-contracts && (./mvnw -B --version || (sleep 8 && ./mvnw -B --version))) && \
     (cd shared/proto-contracts && ./mvnw -B clean install -DskipTests) && \
     (cd shared/security-adapter && ./mvnw -B clean install -DskipTests)
 
