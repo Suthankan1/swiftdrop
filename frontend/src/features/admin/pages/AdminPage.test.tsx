@@ -54,7 +54,7 @@ describe('Admin role landing', () => {
     const auth = authenticated()
     render(entry(auth))
 
-    expect(screen.getByRole('heading', { name: 'Administration workspace' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Administration workspace' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Access with accountability' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { level: 2, name: adminStaffFixture.displayName })).toBeInTheDocument()
     expect(screen.getByText(adminStaffFixture.staffId)).toBeInTheDocument()
