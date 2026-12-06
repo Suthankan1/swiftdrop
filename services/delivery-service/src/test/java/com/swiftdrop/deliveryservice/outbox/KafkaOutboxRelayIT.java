@@ -20,6 +20,7 @@ import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -73,6 +74,9 @@ class KafkaOutboxRelayIT {
     private EmbeddedKafkaBroker embeddedKafkaBroker;
 
     @Autowired
+    private KafkaTemplate<String, String> kafkaTemplate;
+
+    @Autowired
     private OutboxRelayProperties relayProperties;
 
     @Autowired
@@ -80,6 +84,9 @@ class KafkaOutboxRelayIT {
 
     @Autowired
     private OutboxMetrics outboxMetrics;
+
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     private Consumer<String, String> consumer;
     private static final String TOPIC = "parcel.lifecycle.v1";
@@ -311,6 +318,7 @@ class KafkaOutboxRelayIT {
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("injected isolated broker outage")));
         KafkaOutboxRelay failingRelay = new KafkaOutboxRelay(
                 outboxEventRepository, relayProperties, unavailableKafka, outboxMetrics);
+        failingRelay.setTransactionManager(transactionManager);
 
         assertThat(failingRelay.processBatch()).isZero();
         OutboxEvent failed = outboxEventRepository.findById(eventId).orElseThrow();
@@ -352,6 +360,73 @@ class KafkaOutboxRelayIT {
         long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         assertThat(elapsedMillis).isLessThan(20_000L);
         System.out.printf("ISSUE164_OUTBOX_RECOVERY elapsedMs=%d proposedTestBudgetMs=20000%n", elapsedMillis);
+    }
+
+    @Test
+    void redeliversAcknowledgedEventAfterPublisherLosesItsDatabaseCheckpoint() throws Exception {
+        UUID parcelId = UUID.randomUUID();
+        createParcel(parcelId);
+        String key = parcelId.toString();
+        OutboxEvent first = restartFixture(parcelId, 1);
+        OutboxEvent second = restartFixture(parcelId, 2);
+        outboxEventRepository.saveAllAndFlush(List.of(first, second));
+
+        // Persist the real claim and broker receipt, then leave the database checkpoint unwritten.
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        List<OutboxEvent> claimed = transaction.execute(status -> outboxRelay.claimEvents(Instant.now()));
+        assertThat(claimed).extracting(OutboxEvent::getEventId).containsExactly(first.getEventId());
+        // Read the persisted JSONB representation, just as both actual publishers would.
+        String firstPayload = claimed.getFirst().getPayload();
+        String secondPayload = outboxEventRepository.findById(second.getEventId()).orElseThrow().getPayload();
+        String abandonedToken = claimed.getFirst().getClaimedBy();
+        Instant sent = Instant.now();
+        int prepared = transaction.execute(status -> outboxEventRepository.prepareClaimForSend(
+                first.getEventId(), abandonedToken, sent, sent.plusSeconds(30)));
+        assertThat(prepared).isOne();
+        var originalAck = kafkaTemplate.send(TOPIC, key, firstPayload).get(10, TimeUnit.SECONDS)
+                .getRecordMetadata();
+
+        KafkaOutboxRelay replacement = new KafkaOutboxRelay(
+                outboxEventRepository, relayProperties, kafkaTemplate, outboxMetrics);
+        replacement.setTransactionManager(transactionManager);
+        assertThat(replacement.processBatch()).isZero();
+        OutboxEvent abandoned = outboxEventRepository.findById(first.getEventId()).orElseThrow();
+        assertThat(abandoned.getStatus()).isEqualTo(OutboxStatus.IN_FLIGHT);
+        assertThat(abandoned.getAcknowledgedAt()).isNull();
+        assertThat(abandoned.getAttemptCount()).isOne();
+
+        abandoned.setClaimExpiresAt(Instant.now().minusSeconds(1));
+        outboxEventRepository.saveAndFlush(abandoned);
+        assertThat(replacement.processBatch()).isOne();
+        OutboxEvent published = outboxEventRepository.findById(first.getEventId()).orElseThrow();
+        assertThat(published.getStatus()).isEqualTo(OutboxStatus.PUBLISHED);
+        assertThat(published.getAcknowledgedAt()).isNotNull();
+        assertThat(published.getAttemptCount()).isEqualTo(2);
+        assertThat(outboxEventRepository.findById(second.getEventId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.PENDING);
+        assertThat(replacement.processBatch()).isOne();
+        assertThat(outboxEventRepository.findById(second.getEventId()).orElseThrow().getStatus())
+                .isEqualTo(OutboxStatus.PUBLISHED);
+
+        ConsumerRecords<String, String> records = KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(10), 3);
+        List<ConsumerRecord<String, String>> parcelRecords = new ArrayList<>();
+        records.records(TOPIC).forEach(record -> {
+            if (key.equals(record.key())) parcelRecords.add(record);
+        });
+        assertThat(parcelRecords).extracting(ConsumerRecord::value)
+                .containsExactly(firstPayload, firstPayload, secondPayload);
+        assertThat(parcelRecords).extracting(ConsumerRecord::partition).containsOnly(originalAck.partition());
+        assertThat(parcelRecords).extracting(ConsumerRecord::offset)
+                .containsExactly(originalAck.offset(), originalAck.offset() + 1, originalAck.offset() + 2);
+    }
+
+    private OutboxEvent restartFixture(UUID parcelId, long version) {
+        UUID eventId = UUID.randomUUID();
+        String payload = "{\"eventId\":\"" + eventId + "\",\"aggregateVersion\":" + version + "}";
+        OutboxEvent event = new OutboxEvent(eventId, "PARCEL", parcelId, version,
+                "parcel.status.changed.v1", "1.0.0", payload, TOPIC, parcelId.toString());
+        event.setNextAttemptAt(Instant.now().minusSeconds(1));
+        return event;
     }
 
     private static void awaitCondition(Callable<Boolean> condition, Duration timeout) throws Exception {

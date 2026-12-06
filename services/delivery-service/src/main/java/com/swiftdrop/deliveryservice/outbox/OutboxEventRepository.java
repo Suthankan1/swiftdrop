@@ -1,6 +1,9 @@
 package com.swiftdrop.deliveryservice.outbox;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -55,8 +58,35 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
             @Param("batchSize") int batchSize
     );
 
+    @Modifying
+    @Query(value = """
+            UPDATE outbox_events
+            SET claim_expires_at = :expiresAt, last_attempt_at = :now, attempt_count = attempt_count + 1
+            WHERE event_id = :eventId
+              AND status = 'IN_FLIGHT'
+              AND claimed_by = :claimToken
+              AND claim_expires_at > :now
+            """, nativeQuery = true)
+    int prepareClaimForSend(
+            @Param("eventId") UUID eventId,
+            @Param("claimToken") String claimToken,
+            @Param("now") Instant now,
+            @Param("expiresAt") Instant expiresAt
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT e FROM OutboxEvent e
+            WHERE e.eventId = :eventId AND e.status = :status AND e.claimedBy = :claimToken
+            """)
+    Optional<OutboxEvent> lockClaimedEvent(
+            @Param("eventId") UUID eventId,
+            @Param("status") OutboxStatus status,
+            @Param("claimToken") String claimToken
+    );
+
     /** Moves dead-lettered events back to retry; returns how many were requeued. */
-    @org.springframework.data.jpa.repository.Modifying
+    @Modifying
     @Query(value = """
             UPDATE outbox_events
             SET status = 'FAILED', attempt_count = 0, next_attempt_at = :now
