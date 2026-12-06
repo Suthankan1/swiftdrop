@@ -684,6 +684,26 @@ public class GatewayBusinessRoutesIntegrationTest {
         assertThat(req.getPath()).isEqualTo("/graphql");
     }
 
+
+    @Test
+    void courierWorkloadOnlyForwardsDispatchStaff() throws Exception {
+        String path = "/api/v1/assignments/workload?courierSub=fixture-courier&page=1&size=10";
+        webTestClient.get().uri(path).exchange().expectStatus().isUnauthorized();
+        String courier = createToken("fixture-courier", List.of("COURIER"));
+        webTestClient.get().uri(path).headers(headers -> headers.setBearerAuth(courier))
+                .exchange().expectStatus().isForbidden();
+        assertThat(deliveryServer.takeRequest(50, TimeUnit.MILLISECONDS)).isNull();
+
+        deliveryServer.enqueue(new MockResponse().setResponseCode(200)
+                .setHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE).setBody("{}"));
+        String dispatcher = createToken("fixture-dispatcher", List.of("DISPATCHER"));
+        webTestClient.get().uri(path).headers(headers -> headers.setBearerAuth(dispatcher))
+                .exchange().expectStatus().isOk();
+        RecordedRequest upstream = deliveryServer.takeRequest(3, TimeUnit.SECONDS);
+        assertThat(upstream).isNotNull();
+        assertThat(upstream.getPath()).isEqualTo(path);
+    }
+
     // =========================================================================
     // 6. SSE STREAMING (UNBUFFERED FORWARDING)
     // =========================================================================

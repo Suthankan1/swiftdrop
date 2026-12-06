@@ -276,6 +276,41 @@ paths:
               schema:
                 $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
 
+  /api/v1/assignments/workload:
+    get:
+      summary: List one courier's assigned parcels for dispatch operations
+      description: Requires a dispatcher or administrator bearer token. Only the selected courier's assignments enter the page and total. The response includes the parcel summary used by the workload panel. Assignments are ordered by assignment time and assignment ID, newest first.
+      operationId: listCourierWorkload
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: courierSub
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: activeOnly
+          in: query
+          schema: { type: boolean, default: true }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Scoped assignment page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedCourierWorkload'
+        '400':
+          description: Invalid courier subject or pagination
+        '401':
+          description: Missing or invalid bearer token
+        '403':
+          description: Caller lacks dispatcher or admin authority
+
   /api/v1/assignments/my:
     get:
       summary: List the authenticated courier's assignments
@@ -877,6 +912,39 @@ components:
           type: string
           description: Optional operational reason for closure.
           example: "MANUAL_UNASSIGNMENT"
+
+    PagedCourierWorkload:
+      type: object
+      required: [items, currentPage, pageSize, totalElements, totalPages, hasNext, hasPrevious]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [assignmentId, parcelId, assignedAt, active, parcel]
+            properties:
+              assignmentId: { type: string, format: uuid }
+              parcelId: { type: string, format: uuid }
+              assignedAt: { type: string, format: date-time }
+              active: { type: boolean }
+              parcel:
+                type: object
+                nullable: true
+                required: [trackingNumber, currentStatus]
+                properties:
+                  trackingNumber: { type: string }
+                  currentStatus:
+                    type: string
+                    enum: [CREATED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, FAILED]
+                  pickupAddress: { type: string, nullable: true }
+                  dropoffAddress: { type: string, nullable: true }
+                  weightKg: { type: number, nullable: true }
+        currentPage: { type: integer, minimum: 0 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        totalElements: { type: integer, format: int64, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+        hasNext: { type: boolean }
+        hasPrevious: { type: boolean }
 
     PagedAssignmentResponse:
       type: object
