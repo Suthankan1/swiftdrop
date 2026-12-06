@@ -82,8 +82,8 @@ public class McpController {
         ObjectNode info = out.putObject("serverInfo");
         info.put("name", "swiftdrop-delivery-tools");
         info.put("version", "1.0.0");
-        out.put("instructions", "Read-only SwiftDrop delivery tools: track a parcel, list zones, price a delivery, and "
-                + "(with a user's bearer token) list that user's parcels. Amounts are in minor units (cents).");
+        out.put("instructions", "SwiftDrop delivery tools can track a parcel, list zones and create a saved price quote. "
+                + "A user's bearer token is required to list that user's parcels. Amounts are in minor units.");
         return out;
     }
 
@@ -92,11 +92,18 @@ public class McpController {
         ArrayNode list = out.putArray("tools");
         for (JsonNode declaration : tools.declarations(authenticated)) {
             ObjectNode tool = list.addObject();
-            tool.put("name", declaration.path("name").asText());
-            tool.put("description", declaration.path("description").asText());
+            String name = declaration.path("name").asText();
+            boolean savesQuote = "get_quote".equals(name);
+            tool.put("name", name);
+            String description = declaration.path("description").asText();
+            tool.put("description", savesQuote ? description + " Creates a saved quote without booking a parcel." : description);
             tool.set("inputSchema", toJsonSchema(declaration.path("parameters")));
             ObjectNode annotations = tool.putObject("annotations");
-            annotations.put("readOnlyHint", true);
+            annotations.put("readOnlyHint", !savesQuote);
+            if (savesQuote) {
+                annotations.put("destructiveHint", false);
+                annotations.put("idempotentHint", false);
+            }
             annotations.put("openWorldHint", false);
         }
         return out;

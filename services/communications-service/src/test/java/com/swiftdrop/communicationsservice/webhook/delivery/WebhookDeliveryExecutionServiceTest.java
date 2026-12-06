@@ -6,6 +6,7 @@ import com.swiftdrop.communicationsservice.webhook.WebhookAttemptRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDelivery;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryStatus;
+import com.swiftdrop.communicationsservice.webhook.WebhookEventSnapshot;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscription;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscriptionRepository;
 import com.swiftdrop.communicationsservice.webhook.exception.InvalidWebhookDestinationException;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static com.swiftdrop.communicationsservice.webhook.WebhookEventFixtures.storeValidSnapshot;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -118,15 +120,59 @@ class WebhookDeliveryExecutionServiceTest {
         delivery.setStatus(WebhookDeliveryStatus.PENDING);
         delivery.setAttemptCount(0);
         delivery.setNextAttemptAt(Instant.now());
+        storeValidSnapshot(delivery);
 
         when(subscriptionRepository.findById(subscriptionId)).thenReturn(Optional.of(subscription));
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.claimDelivery(eq(deliveryId), eq(WebhookDeliveryStatus.PENDING),
+                eq(WebhookDeliveryStatus.PROCESSING), any(), any())).thenReturn(1);
+        when(deliveryRepository.existsByDeliveryIdAndStatusAndLeaseToken(
+                eq(deliveryId), eq(WebhookDeliveryStatus.PROCESSING), any())).thenReturn(true);
+        when(deliveryRepository.lockClaimedDelivery(eq(deliveryId), eq(WebhookDeliveryStatus.PROCESSING), any()))
+                .thenReturn(Optional.of(delivery));
         when(secretService.decryptSecret(ENCRYPTED_SECRET)).thenReturn(PLAIN_SECRET);
         when(destinationValidator.validate(DESTINATION_URL)).thenReturn(DESTINATION_URL);
 
         // Stub attemptRepository.save to return the passed entity
         when(attemptRepository.save(any(WebhookAttempt.class))).thenAnswer(inv -> inv.getArgument(0));
         when(deliveryRepository.save(any(WebhookDelivery.class))).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    @Test
+    void holdsLegacyDeliveryWithoutAnOutboundRequestOrAttempt() throws Exception {
+        delivery.setEventSnapshot(null);
+
+        WebhookAttemptResult result = executionService.executeDelivery(delivery);
+
+        assertThat(result.deliveryStatus()).isEqualTo(WebhookDeliveryStatus.FAILED);
+        assertThat(result.attemptCount()).isZero();
+        assertThat(result.attemptId()).isNull();
+        assertThat(result.classification().errorSummary()).isEqualTo(WebhookEventSnapshot.RECOVERY_REASON);
+        assertThat(delivery.getNextAttemptAt()).isNull();
+        verify(httpClient, never()).send(any());
+        verify(attemptRepository, never()).save(any());
+    }
+
+    @Test
+    void cannotDispatchAnOriginalEventBelongingToAnotherMerchant() throws Exception {
+        String wrongTenant = delivery.getEventSnapshot().replace(merchantId.toString(), UUID.randomUUID().toString());
+        WebhookAttemptResult result = executionService.executeDelivery(delivery, wrongTenant);
+
+        assertThat(result.deliveryStatus()).isEqualTo(WebhookDeliveryStatus.FAILED);
+        assertThat(result.attemptCount()).isZero();
+        verify(httpClient, never()).send(any());
+        verify(attemptRepository, never()).save(any());
+    }
+
+    @Test
+    void rejectsAmbiguousOrIncompleteOriginalSnapshots() {
+        String valid = delivery.getEventSnapshot();
+        assertThat(WebhookEventSnapshot.matches(delivery, valid)).isTrue();
+        assertThat(WebhookEventSnapshot.matches(delivery, valid.replace("\"oldStatus\": \"CREATED\",", ""))).isFalse();
+        assertThat(WebhookEventSnapshot.matches(delivery, valid.replace("\"newStatus\": \"PICKED_UP\"", "\"newStatus\": null"))).isFalse();
+        assertThat(WebhookEventSnapshot.matches(delivery, valid.replace("\"trackingNumber\":", "\"extra\": 1, \"trackingNumber\":"))).isFalse();
+        assertThat(WebhookEventSnapshot.matches(delivery, valid.replace("\"oldStatus\":", "\"oldStatus\": null, \"oldStatus\":"))).isFalse();
+        assertThat(WebhookEventSnapshot.matches(delivery, valid + "{}")).isFalse();
     }
 
     @Test
@@ -352,19 +398,13 @@ class WebhookDeliveryExecutionServiceTest {
     @Test
     @DisplayName("Recover stuck PROCESSING jobs resets them to PENDING")
     void recoverStuckProcessingJobs_ResetsToPending() {
-        WebhookDelivery stuck = new WebhookDelivery(
-                UUID.randomUUID(), subscriptionId, eventId, parcelId, merchantId, 1, "digest"
-        );
-        stuck.setStatus(WebhookDeliveryStatus.PROCESSING);
-        stuck.setUpdatedAt(Instant.now().minus(Duration.ofMinutes(15)));
-
-        when(deliveryRepository.findByStatusAndUpdatedAtLessThanEqual(eq(WebhookDeliveryStatus.PROCESSING), any(Instant.class)))
-                .thenReturn(List.of(stuck));
+        when(deliveryRepository.recoverExpiredLeases(
+                eq(WebhookDeliveryStatus.PENDING), eq(WebhookDeliveryStatus.PROCESSING), any(), any())).thenReturn(1);
 
         int recovered = executionService.recoverStuckProcessingJobs(Duration.ofMinutes(10));
 
         assertThat(recovered).isEqualTo(1);
-        assertThat(stuck.getStatus()).isEqualTo(WebhookDeliveryStatus.PENDING);
-        verify(deliveryRepository).save(stuck);
+        verify(deliveryRepository).recoverExpiredLeases(
+                eq(WebhookDeliveryStatus.PENDING), eq(WebhookDeliveryStatus.PROCESSING), any(), any());
     }
 }

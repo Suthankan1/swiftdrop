@@ -91,16 +91,6 @@ export function WebhookDeliveryLogsModal({
     setAttempt(value => value + 1)
   }
 
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
-
   function getStatusPillClass(status: WebhookDeliveryStatus) {
     switch (status) {
       case 'SUCCESS':

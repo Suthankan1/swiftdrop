@@ -2,6 +2,8 @@ package com.swiftdrop.assistant;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.time.Duration;
+
 /**
  * Assistant settings. The Gemini key is read from the environment only (GEMINI_API_KEY) and is never
  * logged or returned; an empty key keeps the assistant disabled.
@@ -14,7 +16,10 @@ public record AssistantProperties(
         String pricingUrl,
         String deliveryUrl,
         int requestTimeoutSeconds,
-        int maxToolRounds) {
+        int maxToolRounds,
+        Duration turnTimeout) {
+
+    private static final Duration MAX_TURN_TIMEOUT = Duration.ofSeconds(23);
 
     public AssistantProperties {
         geminiApiKey = geminiApiKey == null ? "" : geminiApiKey.trim();
@@ -24,6 +29,10 @@ public record AssistantProperties(
         deliveryUrl = stripSlash(blankTo(deliveryUrl, "http://localhost:8083"));
         requestTimeoutSeconds = requestTimeoutSeconds <= 0 ? 20 : requestTimeoutSeconds;
         maxToolRounds = maxToolRounds <= 0 ? 4 : Math.min(maxToolRounds, 8);
+        if (turnTimeout == null || turnTimeout.isZero() || turnTimeout.isNegative()
+                || turnTimeout.compareTo(MAX_TURN_TIMEOUT) > 0) {
+            turnTimeout = MAX_TURN_TIMEOUT;
+        }
         if (!geminiModel.matches("[A-Za-z0-9._-]{1,80}")) {
             throw new IllegalArgumentException("GEMINI_MODEL must be a plain model name");
         }

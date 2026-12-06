@@ -87,7 +87,7 @@ class AssistantServiceTest {
     }
 
     private AssistantService service(String key) {
-        AssistantProperties props = new AssistantProperties(key, "gemini-test", base, base, base, 5, 4);
+        AssistantProperties props = new AssistantProperties(key, "gemini-test", base, base, base, 5, 4, null);
         return new AssistantService(new GeminiClient(props, mapper), new AssistantTools(props, mapper), props, mapper);
     }
 
@@ -151,7 +151,7 @@ class AssistantServiceTest {
         assertThat(authSeen.get("quoteTier")).isEqualTo("EXPRESS");
         assertThat(geminiRequests.get(1).toString()).contains("\"totalAmountMinorUnits\":75000");
 
-        AssistantTools tools = new AssistantTools(new AssistantProperties("k", "m", base, base, base, 5, 4), mapper);
+        AssistantTools tools = new AssistantTools(new AssistantProperties("k", "m", base, base, base, 5, 4, null), mapper);
         assertThat(tools.execute("get_quote", mapper.readTree("{\"pickupZone\":\"Z1; DROP\",\"dropoffZone\":\"ZONE_2\",\"weightKg\":2}"), null)
                 .path("error").asText()).contains("Zone codes");
         assertThat(tools.execute("get_quote", mapper.readTree("{\"pickupZone\":\"ZONE_1\",\"dropoffZone\":\"ZONE_2\",\"weightKg\":80}"), null)
@@ -179,6 +179,6 @@ class AssistantServiceTest {
         assertThatThrownBy(() -> service("secret-key").chat(List.of(new AssistantService.Turn("user", "hi")), null))
                 .isInstanceOf(GeminiClient.GeminiException.class)
                 .hasMessageNotContaining("secret-key").hasMessageContaining("HTTP 400");
-        assertThat(new AssistantProperties("secret-key", null, null, null, null, 0, 0).toString()).doesNotContain("secret-key");
+        assertThat(new AssistantProperties("secret-key", null, null, null, null, 0, 0, null).toString()).doesNotContain("secret-key");
     }
 }

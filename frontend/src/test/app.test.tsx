@@ -213,7 +213,7 @@ describe('shared application routes', () => {
     // Navigate to Admin workspace (primary)
     await user.click(toggle)
     await user.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: /admin space/i }))
-    expect(screen.getByRole('heading', { name: 'Administration workspace' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Administration workspace' })).toBeInTheDocument()
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
 
     // Switch to Dispatcher workspace via Switch Workspace menu
@@ -221,7 +221,7 @@ describe('shared application routes', () => {
     const switcher = within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: /switch workspace/i })
     await user.click(switcher)
     await user.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('menuitem', { name: /dispatcher space/i }))
-    expect(screen.getByRole('heading', { name: 'Dispatcher workspace' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Dispatcher workspace' })).toBeInTheDocument()
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 
@@ -248,18 +248,18 @@ describe('shared application routes', () => {
     }
     renderRoute('/merchant', auth)
 
-    const tabs = screen.getByRole('navigation', { name: 'Merchant space sections' })
+    const tabs = await screen.findByRole('navigation', { name: 'Merchant space sections' })
     expect(within(tabs).getByRole('link', { name: 'Overview', current: 'page' })).toBeInTheDocument()
 
     for (const name of ['My orders', 'New Order', 'API Credentials', 'Webhooks', 'Overview']) {
       const link = within(tabs).getByRole('link', { name })
       await user.click(link)
-      expect(screen.getByRole('navigation', { name: 'Merchant space sections' })).toBe(tabs)
-      expect(link).toHaveAttribute('aria-current', 'page')
+      expect(await screen.findByRole('navigation', { name: 'Merchant space sections' })).toBe(tabs)
+      expect(await within(tabs).findByRole('link', { name, current: 'page' })).toBe(link)
     }
   })
 
-  it('protects /merchant/credentials for MERCHANT role only', () => {
+  it('protects /merchant/credentials for MERCHANT role only', async () => {
     const customerAuth: AuthContextValue = {
       ...anonymousAuth,
       snapshot: { status: 'authenticated', subject: 'customer-sub', roles: ['CUSTOMER'] },
@@ -274,7 +274,7 @@ describe('shared application routes', () => {
       getAccessToken: async () => 'test-token',
     }
     renderRoute('/merchant/credentials', merchantAuth)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/api credentials/i)
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(/api credentials/i)
   })
 
   it('renders Register a business on home as a workspace card with an icon only for non-merchant accounts', () => {

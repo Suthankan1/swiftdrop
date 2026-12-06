@@ -1,8 +1,9 @@
 import { createContext, useContext } from 'react'
 import type { AuthIntegration } from './contracts'
-import type { AuthProblem, AuthSession } from './session'
+import type { AuthProblem, AuthSession, LogoutStage } from './session'
 export type AuthContextValue = AuthIntegration & {
   problem: AuthProblem
+  logoutStage?: LogoutStage
   register: (returnUrl?: string) => Promise<void>
   googleLogin: (returnUrl?: string) => Promise<void>
   profileFetch: AuthSession['profileFetch']

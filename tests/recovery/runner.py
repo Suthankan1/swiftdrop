@@ -10,18 +10,21 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Optional, Tuple
 
 from .fixtures import build_deterministic_baseline_snapshot
 from .models import (
-    ApplicationSnapshot,
+    DomainCheckResult,
+    InvariantResult,
     RecoveryMetadata,
     VerificationReport,
     VerificationStatus,
 )
 from .negative_fixtures import NEGATIVE_FIXTURE_FACTORIES, create_corrupted_snapshot
+from .postgres_checkpoint import CheckpointUnavailable, TARGETS, loopback_connections, query_target
 from .verifier import RecoveryConsistencyVerifier
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -39,9 +42,22 @@ class RecoveryVerificationRunner:
         output_md: Optional[str] = None,
     ):
         self.mode = mode
-        self.metadata = metadata or RecoveryMetadata()
+        self.metadata = metadata or self._default_metadata(mode)
         self.output_json = output_json
         self.output_md = output_md
+
+    @staticmethod
+    def _default_metadata(mode: str) -> RecoveryMetadata:
+        if mode != "operator-checkpoint":
+            return RecoveryMetadata()
+        return RecoveryMetadata(
+            candidate_sha="UNRECORDED",
+            backup_set_id="UNRECORDED",
+            snapshot_cutoff="UNRECORDED",
+            observed_rpo_seconds=None,
+            observed_rto_seconds=None,
+            restored_databases=[],
+        )
 
     def run_mode_a_offline(self) -> Tuple[int, VerificationReport]:
         """
@@ -130,18 +146,11 @@ class RecoveryVerificationRunner:
         delivery_target: Optional[str] = None,
         comms_target: Optional[str] = None,
         keycloak_target: Optional[str] = None,
+        *,
+        check_postgres: bool = False,
     ) -> Tuple[int, VerificationReport]:
-        """
-        Mode B: Live operator-checkpoint verification.
-        Evaluates actual restored databases provided by @Suthankan1.
-        Enforces read-only sessions and strict isolated database target validation (*_drill_recovery).
-        Fails closed with BLOCKED status if targets or prerequisites are not confirmed.
-        """
-        print("=" * 80)
-        print(" SWIFTDROP RECOVERY CONSISTENCY VERIFICATION — MODE B (OPERATOR CHECKPOINT)")
-        print("=" * 80)
-
-        # Targets check: Ensure all targets end with _drill_recovery and are not empty
+        """Verify the isolated PostgreSQL subset of an operator checkpoint."""
+        print("SWIFTDROP RECOVERY CONSISTENCY VERIFICATION — MODE B (OPERATOR CHECKPOINT)")
         targets = {
             "accounts": accounts_target or os.environ.get("RECOVERY_ACCOUNTS_DB"),
             "pricing": pricing_target or os.environ.get("RECOVERY_PRICING_DB"),
@@ -149,56 +158,65 @@ class RecoveryVerificationRunner:
             "comms": comms_target or os.environ.get("RECOVERY_COMMS_DB"),
             "keycloak": keycloak_target or os.environ.get("RECOVERY_KEYCLOAK_DB"),
         }
-
-        # Check for missing targets
-        missing = [k for k, v in targets.items() if not v]
-        if missing:
-            print("\n[BLOCKED] Operator recovery targets are not fully configured or confirmed:")
-            for m in missing:
-                print(f"  - Missing {m} database connection target")
-            print("\nMandatory Rule: Never fabricate restored databases or call a mock database a successful operator recovery.")
-            print("Status: BLOCKED — OPERATOR CHECKPOINT NOT VERIFIED")
-
-            blocked_report = VerificationReport(
-                report_id=f"rep-blocked-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}",
-                generated_at=datetime.now(timezone.utc).isoformat(),
-                verification_mode="operator-checkpoint",
-                overall_status=VerificationStatus.BLOCKED,
-                metadata=self.metadata,
-                unverified_items=[
-                    f"Operator target database for {m}" for m in missing
-                ],
-                recommendations=[
-                    "Request isolated database connection coordinates from @Suthankan1.",
-                    "Verify target database suffixes match *_drill_recovery.",
-                ],
-            )
-            self._write_reports(blocked_report)
-            return 2, blocked_report
-
-        # Security safeguard: Target names must strictly end in _drill_recovery
-        for k, v in targets.items():
-            if "_drill_recovery" not in str(v):
-                print(f"\n[FATAL SECURITY VIOLATION] Target '{v}' for {k} does NOT contain '_drill_recovery'!")
-                print("Stopping immediately to prevent operational database corruption.")
-                return 1, VerificationReport(
-                    report_id="rep-security-violation",
-                    generated_at=datetime.now(timezone.utc).isoformat(),
-                    verification_mode="operator-checkpoint",
-                    overall_status=VerificationStatus.FAIL,
-                    metadata=self.metadata,
-                )
-
-        # If targets are valid and configured, execute read-only queries (placeholder for live DB runner)
-        print("\nAll operator targets validated with isolated '_drill_recovery' suffix.")
-        print("Execution requires active read-only connection pool.")
-        return 0, VerificationReport(
-            report_id="rep-op-checkpoint",
+        metadata = self.metadata if self.mode == "operator-checkpoint" else self._default_metadata("operator-checkpoint")
+        report = VerificationReport(
+            report_id="rep-operator-checkpoint",
             generated_at=datetime.now(timezone.utc).isoformat(),
             verification_mode="operator-checkpoint",
-            overall_status=VerificationStatus.PASS,
-            metadata=self.metadata,
+            overall_status=VerificationStatus.BLOCKED,
+            metadata=replace(metadata, restored_databases=[]),
         )
+        missing = [component for component, target in targets.items() if not target]
+        if missing:
+            report.unverified_items.extend(f"Operator target database for {component}" for component in missing)
+        elif invalid := next((component for component, target in targets.items()
+                             if target != TARGETS[component].database), None):
+            report.overall_status = VerificationStatus.FAIL
+            report.unverified_items.append(f"Declared {invalid} target must be its isolated drill database name")
+        elif check_postgres:
+            self._run_postgres_checks(report)
+        else:
+            report.unverified_items.append("Live restored database consistency checks")
+        for item in report.unverified_items:
+            print(f"- {item}")
+        print(f"Status: {report.overall_status.value}")
+        self._write_reports(report)
+        return (1 if report.overall_status == VerificationStatus.FAIL else 2), report
+
+    def _run_postgres_checks(self, report: VerificationReport) -> None:
+        try:
+            connections = loopback_connections(os.environ)
+        except CheckpointUnavailable as error:
+            report.unverified_items.append(str(error))
+            return
+
+        verified_databases = []
+        for component, target in TARGETS.items():
+            try:
+                observations = query_target(component, *connections[component])
+            except CheckpointUnavailable as error:
+                report.unverified_items.append(str(error))
+                continue
+            verified_databases.append(target.database)
+            for index, (check, (checked, rejected)) in enumerate(zip(target.checks, observations, strict=True), 1):
+                status = VerificationStatus.FAIL if rejected else VerificationStatus.PASS
+                report.invariants.append(InvariantResult(
+                    f"PG-{component.upper()}-{index}", check.domain, check.description, status,
+                    "Restored rows violate the database check." if rejected else "Read-only query completed.",
+                    records_checked=checked, violations_count=rejected,
+                ))
+                report.domains[check.domain.value] = DomainCheckResult(
+                    check.domain, status, invariants_passed=int(not rejected), invariants_failed=int(bool(rejected)),
+                )
+                if rejected:
+                    report.overall_status = VerificationStatus.FAIL
+        report.metadata = replace(report.metadata, restored_databases=verified_databases)
+        report.unverified_items.extend([
+            "Restored data compared with the independent backup and checkpoint cutoff",
+            "Cross-service application and identity checks",
+            "Kafka checkpoint replay and private proof content and access",
+            "Approved recovery objectives and verified timing",
+        ])
 
     def _write_reports(self, report: VerificationReport):
         if self.output_json:
@@ -216,6 +234,9 @@ class RecoveryVerificationRunner:
             print(f"✓ Human-readable markdown report saved to: {out_md_p}")
 
     def _generate_markdown_report(self, report: VerificationReport) -> str:
+        def format_seconds(seconds: Optional[int]) -> str:
+            return f"{seconds}s" if seconds is not None else "UNRECORDED"
+
         md = f"""# SwiftDrop Post-Rollback Application Consistency Verification Report
 
 - **Report ID:** `{report.report_id}`
@@ -227,18 +248,13 @@ class RecoveryVerificationRunner:
 - **Candidate Commit SHA:** `{report.metadata.candidate_sha}`
 - **Backup Set ID:** `{report.metadata.backup_set_id}`
 - **Snapshot Cutoff:** `{report.metadata.snapshot_cutoff}`
-- **RPO / RTO:** Observed RPO `{report.metadata.observed_rpo_seconds}s`, Observed RTO `{report.metadata.observed_rto_seconds}s` ({report.metadata.budget_approval_status})
+- **RPO / RTO:** Observed RPO `{format_seconds(report.metadata.observed_rpo_seconds)}`, Observed RTO `{format_seconds(report.metadata.observed_rto_seconds)}` ({report.metadata.budget_approval_status})
 
 ---
 
 ## 1. Executive Summary
 
-This report records independent application-level consistency verification following operator-performed rollback and restore drills:
-1. **Quote and Booking Provenance:** Preserved single-use quote consumption (`uq_parcels_quote_id`), currency (`LKR`), and quote snapshot integrity.
-2. **Parcel Version Monotonicity:** Preserved sequential versioning (1..N) and strict lifecycle transitions. Terminal states (`DELIVERED`, `FAILED`) remain strictly immutable.
-3. **Courier Assignment Invariant:** Verified that at most one active assignment exists per parcel (`uq_delivery_assignments_active_parcel`).
-4. **Durable Job State:** Verified bounded retries, terminal status closure, and lease recovery for notifications and webhooks.
-5. **Transactional Outbox & Inbox:** Verified outbox version sequencing, envelope validation, and inbox deduplication.
+The invariant results below describe the checks this run executed in the recorded verification mode. The unverified items list identifies evidence that is still required.
 
 ---
 

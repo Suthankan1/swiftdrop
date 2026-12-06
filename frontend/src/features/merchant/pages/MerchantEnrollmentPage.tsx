@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router'
 import { useAuth } from '../../../auth/context'
 import {
   createAccountsApi,
@@ -24,6 +25,7 @@ export function MerchantEnrollmentPage() {
 
 function EnrollmentWorkspace() {
   const auth = useAuth()
+  const navigate = useNavigate()
   const subject = auth.snapshot.subject
   const hasMerchantRole = auth.snapshot.status === 'authenticated' && auth.snapshot.roles.includes('MERCHANT')
   const queryClient = useQueryClient()
@@ -197,7 +199,7 @@ function EnrollmentWorkspace() {
           <div className="sidebar-actions">
             <Button
               variant="secondary"
-              onClick={() => { void auth.logout() }}
+              onClick={() => { void navigate('/logout') }}
             >
               Sign out
             </Button>

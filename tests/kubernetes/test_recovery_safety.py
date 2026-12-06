@@ -5,6 +5,8 @@ backup checksum verification, RPO/RTO calculation logic, and P09A handoff comple
 """
 
 import json
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -56,6 +58,76 @@ class TestRecoverySafety(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("k3d-swiftdrop-local", proc.stderr + proc.stdout)
 
+    def run_restore_with_stubbed_cluster(self, outcome):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            fixture = Path(temp_dir)
+            scripts = fixture / "platform" / "kubernetes" / "recovery"
+            scripts.mkdir(parents=True)
+            restore = scripts / RESTORE_ISOLATED.name
+            shutil.copy(RESTORE_ISOLATED, restore)
+
+            verifier = scripts / VERIFY_BACKUP.name
+            verifier.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            verifier.chmod(0o700)
+
+            fixture_bin = fixture / "bin"
+            fixture_bin.mkdir()
+            kubectl = fixture_bin / "kubectl"
+            kubectl.write_text(
+                '''#!/bin/sh
+printf '%s\n' "$*" >> "$RESTORE_FIXTURE_CALLS"
+case "$*" in
+    *" pg_restore "*)
+        cat >/dev/null
+        if [ "$RESTORE_FIXTURE_OUTCOME" = restore_error ]; then exit 17; fi
+        ;;
+    *"FROM information_schema.tables"*)
+        if [ "$RESTORE_FIXTURE_OUTCOME" = query_error ]; then exit 18; fi
+        if [ "$RESTORE_FIXTURE_OUTCOME" = no_tables ]; then
+            echo 0
+        else
+            echo 3
+        fi
+        ;;
+    *"SELECT count("*)
+        case "$*" in
+            *account_profiles*) echo 0 ;;
+            *) echo 2 ;;
+        esac
+        ;;
+esac
+''', encoding="utf-8")
+            kubectl.chmod(0o700)
+            archive = fixture / "archive"
+            archive.mkdir()
+            for db in ("accounts", "delivery", "pricing", "communications", "keycloak"):
+                (archive / f"{db}_db.dump").write_bytes(b"PGDMP synthetic fixture")
+            trace = fixture / "calls"
+            env = dict(os.environ, PATH=f"{fixture_bin}{os.pathsep}{os.environ['PATH']}",
+                       RESTORE_FIXTURE_OUTCOME=outcome, RESTORE_FIXTURE_CALLS=str(trace))
+            proc = subprocess.run([str(restore), "--backup-dir", str(archive), "--keep-target"],
+                                  capture_output=True, text=True, env=env, timeout=10)
+            return proc, trace.read_text(encoding="utf-8")
+
+    def test_restore_fails_closed_on_database_restore_or_verification_failure(self):
+        for outcome in ("restore_error", "query_error", "no_tables"):
+            with self.subTest(outcome=outcome):
+                proc, calls = self.run_restore_with_stubbed_cluster(outcome)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertNotIn("DRILL COMPLETED", proc.stdout)
+                self.assertNotIn("pricing_db_drill_recovery", calls)
+                self.assertIn("accounts_db_drill_recovery", proc.stdout + proc.stderr)
+
+    def test_restore_copies_all_databases_and_reports_a_database_only_result(self):
+        proc, calls = self.run_restore_with_stubbed_cluster("ok")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls.count("pg_restore"), 5)
+        self.assertEqual(calls.count("--exit-on-error"), 5)
+        self.assertEqual(calls.count("--single-transaction"), 5)
+        self.assertIn("0 records in 'account_profiles'", proc.stdout)
+        self.assertIn("ISOLATED DATABASE RESTORE CHECKS PASSED", proc.stdout)
+        self.assertNotIn("Zero silent parcel drops", proc.stdout)
+
     def test_verify_backup_rejects_missing_directory(self):
         """Negative test: verify-backup fails closed when directory does not exist."""
         proc = subprocess.run(
@@ -98,6 +170,59 @@ class TestRecoverySafety(unittest.TestCase):
             Path(tf_path).unlink()
             if Path(out_report).is_file():
                 Path(out_report).unlink()
+
+    def test_database_restore_and_capture_time_do_not_measure_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "capture.json"
+            timestamps = Path(directory) / "timeline.json"
+            output = Path(directory) / "report.json"
+            capture_time = "2026-10-28T05:00:00Z"
+            manifest.write_text(json.dumps({
+                "capture_started_at": capture_time,
+                "last_consistent_checkpoint_at": capture_time,
+            }))
+            timestamps.write_text(json.dumps({
+                "failure_detected_at": "2026-10-28T05:05:00Z",
+                "restore_completed_at": "2026-10-28T05:08:00Z",
+                "application_readiness_at": "2026-10-28T05:09:00Z",
+            }))
+
+            result = subprocess.run(
+                [str(MEASURE_SCRIPT), "--manifest", str(manifest), "--timestamps",
+                 str(timestamps), "--output", str(output)],
+                capture_output=True, text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(output.read_text())
+            self.assertIsNone(report["rpo"]["observed_seconds"])
+            self.assertIsNone(report["rto"]["observed_seconds"])
+            self.assertIsNone(report["timestamps"]["last_consistent_checkpoint_at"])
+            self.assertEqual(result.stdout.count("UNMEASURED"), 2)
+
+    def test_recovery_rejects_invalid_timeline_without_writing_measurements(self):
+        cases = [
+            ({"last_consistent_checkpoint_at": "2026-10-28T05:06:00+00:00",
+              "failure_detected_at": "2026-10-28T10:35:00+05:30"}, "out of order"),
+            ({"failure_detected_at": "2026-10-28T05:05:00Z",
+              "application_readiness_at": "2026-10-28T05:07:00Z",
+              "business_verification_completed_at": "2026-10-28T05:06:00Z"}, "out of order"),
+            ({"failure_detected_at": "2026-10-28T05:05:00"}, "requires a timezone"),
+            ({"failure_detected_at": 123}, "Invalid timestamp"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            timestamps = Path(directory) / "timeline.json"
+            output = Path(directory) / "report.json"
+            for values, diagnostic in cases:
+                with self.subTest(values=values):
+                    timestamps.write_text(json.dumps(values))
+                    result = subprocess.run(
+                        [str(MEASURE_SCRIPT), "--timestamps", str(timestamps), "--output", str(output)],
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertFalse(output.exists())
 
     def test_p09a_handoff_document_generation(self):
         """Verifies that p09a-handoff.sh generates a structured markdown document for @Sinthuha-n."""

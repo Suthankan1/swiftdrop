@@ -264,7 +264,9 @@ Restores strictly into isolated databases (`*_drill_recovery`):
   --keep-target
 ```
 
-**SAFETY GUARANTEE:** The script rejects any target name matching live operational databases (`accounts_db`, `pricing_db`, etc.). Live data and active PVCs are never modified.
+The script requires a bounded suffix beginning with an underscore and restores each archive in a single database transaction.
+A failed restore or database check stops the drill and leaves the isolated targets available for inspection.
+The successful script result confirms the database restores and table checks. Record the separate application, Kafka and private-proof checks before approving recovery.
 
 ---
 
@@ -318,6 +320,19 @@ In accordance with strict data protection guidelines:
 
 ## 18. RPO and RTO Measurement & Budget Status
 
+The [local k3d recovery objectives](../architecture/adr/ADR-0012-database-recovery-budgets-and-rpo-rto-sla.md) are proposed. Release acceptance requires the named decision owners and independent review.
+
+| Data class | Restore input | Required custody evidence |
+|---|---|---|
+| Accounts, Pricing, Delivery and Communications | Four verified logical PostgreSQL archives from the selected backup set | Protected independent copy, checksum manifest, approved custodian, restore principal and retention decision |
+| Keycloak | Keycloak PostgreSQL archive and the compatible identity configuration and runtime revision | Independent copy, checksum manifest, operator access and a restored test login |
+| Private proofs | Private MinIO proof archive and object checksum manifest | Independent copy, authorized restore access and content and privacy verification |
+| Kafka | Kafka recovery source and captured topic, partition and consumer-group checkpoints | Independent recovery provenance and a witnessed replay that reconciles `outbox_events` and `consumed_events` |
+
+Keep the independent backup separate from both the active deployment and the local staging disk. Record the backup set ID, capture times per data class and the latest common consistent checkpoint. Keep credentials, keys, raw object content and private records out of the shared evidence.
+
+The measurement helper reports elapsed times from recorded checkpoint, failure, recovery and verification milestones. For the proposed objective, retain the full timeline from outage declaration through application readiness and business verification. Record which data actually survived the cutoff. The example below illustrates helper output only.
+
 Calculated using `./platform/kubernetes/recovery/measure-recovery.sh`:
 
 ```text
@@ -342,6 +357,8 @@ NOTE: A successful restore drill with an UNAPPROVED budget does not automaticall
 satisfy full production release acceptance. Team budget sign-off is required.
 ================================================================================
 ```
+
+Supply the independently verified common checkpoint in the timestamp log. When the backup script copies the capture start into the manifest checkpoint field, the measurement helper leaves RPO unmeasured until the operator supplies the verified time. The helper reports RTO after application readiness and business verification are recorded. It rejects timestamps without a timezone and timelines that run backward.
 
 ---
 

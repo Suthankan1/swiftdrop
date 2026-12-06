@@ -1,8 +1,10 @@
-import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { Link, useLocation } from 'react-router'
 import { Button } from '../../components/ui/Button'
 import { Badge } from '../../components/ui/Badge'
-import { SparkleIcon } from '../../components/ui/icons'
+import { AssistantLauncher } from '../../components/layout/AssistantLauncher'
+import { isAssistantCollapsedByDefault } from '../../components/layout/navigation'
+import { useModalFocus } from '../../components/ui/useModalFocus'
 import { createDeliveryApi, DeliveryError, isValidTrackingNumber } from '../customer/api/delivery'
 import type { PublicTrackingResponse } from '../customer/api/deliveryContracts'
 import { createPricingApi } from '../customer/api/pricing'
@@ -208,12 +210,31 @@ async function processQuery(query: string): Promise<AssistantMessage> {
 
 type AssistantMode = 'checking' | 'ai' | 'keyword'
 
-export function AiDeliveryAssistant({ assistantApi }: { assistantApi?: AssistantApi } = {}) {
+const ASSISTANT_MODAL_VIEWPORT = '(width < 900px)'
+
+function subscribeToModalViewport(onChange: () => void) {
+  const viewport = window.matchMedia?.(ASSISTANT_MODAL_VIEWPORT)
+  viewport?.addEventListener('change', onChange)
+  return () => viewport?.removeEventListener('change', onChange)
+}
+
+function isModalViewport() {
+  return window.matchMedia?.(ASSISTANT_MODAL_VIEWPORT).matches ?? false
+}
+
+interface AssistantProps {
+  assistantApi?: AssistantApi
+  onModalChange?: (modal: boolean) => void
+  initialOpen?: boolean
+  initialCollapsed?: boolean
+}
+
+export function AiDeliveryAssistant({ assistantApi, onModalChange, initialOpen = false, initialCollapsed }: AssistantProps = {}) {
   const auth = useContext(AuthContext)
   const getAccessToken = auth?.getAccessToken
   const api = useMemo(() => assistantApi ?? createAssistantApi({ getAccessToken }), [assistantApi, getAccessToken])
   const [mode, setMode] = useState<AssistantMode>('checking')
-  const [isOpen, setIsOpen] = useState(false)
+  const [isOpen, setIsOpen] = useState(initialOpen)
   const [input, setInput] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
   const [messages, setMessages] = useState<AssistantMessage[]>([
@@ -228,15 +249,21 @@ export function AiDeliveryAssistant({ assistantApi }: { assistantApi?: Assistant
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const drawerRef = useRef<HTMLDivElement>(null)
+  const launcherRef = useRef<HTMLButtonElement>(null)
+  const restoreLauncher = useRef(false)
+  const narrowViewport = useSyncExternalStore(subscribeToModalViewport, isModalViewport, () => false)
+  const isModal = isOpen && narrowViewport
+  const dismiss = useCallback(() => {
+    restoreLauncher.current = true
+    setIsOpen(false)
+  }, [])
+  // The launcher may be inert or outside the drawer during a resize, so restore it only on dismissal.
+  const drawerRef = useModalFocus(isModal, dismiss, { restoreOpener: false })
 
   const location = useLocation()
-  const isOperationalPage =
-    location.pathname.startsWith('/courier') ||
-    location.pathname.startsWith('/dispatcher') ||
-    location.pathname.startsWith('/admin')
+  const isOperationalPage = isAssistantCollapsedByDefault(location.pathname)
 
-  const [isCollapsed, setIsCollapsed] = useState(isOperationalPage)
+  const [isCollapsed, setIsCollapsed] = useState(initialCollapsed ?? isOperationalPage)
   const [lastPath, setLastPath] = useState(location.pathname)
   if (lastPath !== location.pathname) {
     setLastPath(location.pathname)
@@ -245,11 +272,22 @@ export function AiDeliveryAssistant({ assistantApi }: { assistantApi?: Assistant
   }
 
   useEffect(() => {
-    if (isOpen) {
-      messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' })
+    onModalChange?.(isModal)
+  }, [isModal, onModalChange])
+
+  useEffect(() => {
+    if (isOpen) messagesEndRef.current?.scrollIntoView?.({ behavior: 'smooth' })
+  }, [isOpen, messages])
+
+  useEffect(() => {
+    if (!isOpen && restoreLauncher.current) {
+      restoreLauncher.current = false
+      launcherRef.current?.focus()
+    }
+    if (isOpen && !isModal && !drawerRef.current?.contains(document.activeElement)) {
       inputRef.current?.focus()
     }
-  }, [isOpen, messages])
+  }, [isOpen, isModal, drawerRef])
 
   // Ask the server once (on first open) whether the AI provider is configured; otherwise use keyword mode.
   useEffect(() => {
@@ -261,16 +299,14 @@ export function AiDeliveryAssistant({ assistantApi }: { assistantApi?: Assistant
     return () => controller.abort()
   }, [api, isOpen, mode])
 
-  // Accessible keyboard escape handler
   useEffect(() => {
+    if (!isOpen || isModal) return
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && isOpen) {
-        setIsOpen(false)
-      }
+      if (e.key === 'Escape') dismiss()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen])
+  }, [dismiss, isOpen, isModal])
 
   async function handleSend(textToSend?: string) {
     const query = (textToSend || input).trim()
@@ -322,45 +358,30 @@ export function AiDeliveryAssistant({ assistantApi }: { assistantApi?: Assistant
 
   return (
     <>
-      {/* Floating launcher trigger */}
-      <div className={`ai-assistant-launcher-group${isCollapsed ? ' is-collapsed' : ''}`}>
-        <button
-          type="button"
-          className={`ai-assistant-launcher${isCollapsed ? ' is-collapsed' : ''}`}
-          onClick={() => setIsOpen((prev) => !prev)}
-          aria-label={isOpen ? 'Close Help Assistant' : 'Open Help Assistant'}
-          aria-expanded={isOpen}
-        >
-          <span className="ai-launcher-icon" aria-hidden="true"><SparkleIcon /></span>
-          <span className="ai-launcher-text">Help Assistant</span>
-        </button>
-        {!isOpen && (
-          <button
-            type="button"
-            className="ai-launcher-collapse-toggle"
-            onClick={() => setIsCollapsed((prev) => !prev)}
-            aria-label={isCollapsed ? 'Expand Help Assistant button' : 'Collapse Help Assistant button'}
-            title={isCollapsed ? 'Expand Help Assistant' : 'Collapse Help Assistant'}
-          >
-            <span aria-hidden="true">{isCollapsed ? '◀' : '–'}</span>
-          </button>
-        )}
-      </div>
+      <AssistantLauncher
+        buttonRef={launcherRef}
+        isOpen={isOpen}
+        isCollapsed={isCollapsed}
+        isModal={isModal}
+        onToggle={isOpen ? dismiss : () => setIsOpen(true)}
+        onToggleCollapse={() => setIsCollapsed(previous => !previous)}
+      />
 
       {/* Slide-over Drawer */}
       {isOpen && (
         <>
-          <div
+          {isModal && <div
             className="ai-assistant-backdrop"
             aria-hidden="true"
-            onClick={() => setIsOpen(false)}
-          />
+            onClick={dismiss}
+          />}
           <div
             ref={drawerRef}
             className="ai-assistant-drawer"
             role="dialog"
-            aria-modal="false"
+            aria-modal={isModal}
             aria-label="SwiftDrop Help Assistant"
+            tabIndex={-1}
           >
           {/* Header */}
           <div className="ai-drawer-header">
@@ -380,7 +401,7 @@ export function AiDeliveryAssistant({ assistantApi }: { assistantApi?: Assistant
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setIsOpen(false)}
+              onClick={dismiss}
               aria-label="Dismiss Help Assistant"
             >
               ✕

@@ -46,6 +46,9 @@ public class WebhookDelivery {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "lease_token")
+    private UUID leaseToken;
+
     @Column(name = "correlation_id", length = 64)
     private String correlationId;
 
@@ -176,6 +179,14 @@ public class WebhookDelivery {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public UUID getLeaseToken() {
+        return leaseToken;
+    }
+
+    public void setLeaseToken(UUID leaseToken) {
+        this.leaseToken = leaseToken;
     }
 
     public Instant getUpdatedAt() {

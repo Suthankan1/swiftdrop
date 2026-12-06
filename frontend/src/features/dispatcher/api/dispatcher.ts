@@ -33,6 +33,28 @@ export interface CourierWorkload {
   maxCapacity: number
   eligible: boolean
 }
+export interface CourierWorkloadItem {
+  assignmentId: string
+  parcelId: string
+  assignedAt: string
+  active: boolean
+  parcel: {
+    trackingNumber: string
+    currentStatus: string
+    pickupAddress: string | null
+    dropoffAddress: string | null
+    weightKg: number | null
+  } | null
+}
+export interface CourierWorkloadPage {
+  items: CourierWorkloadItem[]
+  currentPage: number
+  pageSize: number
+  totalElements: number
+  totalPages: number
+  hasNext: boolean
+  hasPrevious: boolean
+}
 export interface DispatcherDashboard {
   unassignedParcels: UnassignedParcel[]
   availableCouriers: CourierWorkload[]
@@ -80,6 +102,16 @@ function isDashboard(v: unknown): v is DispatcherDashboard {
     new Set(v.unassignedParcels.map(x => x.parcelId)).size === v.unassignedParcels.length &&
     new Set(v.availableCouriers.map(x => x.courierSub)).size === v.availableCouriers.length
 }
+function isCourierWorkloadItem(value: unknown): value is CourierWorkloadItem {
+  if (!isRecord(value) || !textFields(value, ['assignmentId', 'parcelId', 'assignedAt']) ||
+    !Number.isFinite(Date.parse(value.assignedAt as string)) || typeof value.active !== 'boolean') return false
+  const parcel = value.parcel
+  return parcel === null || (isRecord(parcel) && textFields(parcel, ['trackingNumber', 'currentStatus']) &&
+    (parcel.pickupAddress == null || typeof parcel.pickupAddress === 'string') &&
+    (parcel.dropoffAddress == null || typeof parcel.dropoffAddress === 'string') &&
+    (parcel.weightKg == null || (typeof parcel.weightKg === 'number' && Number.isFinite(parcel.weightKg))))
+}
+
 export function createDispatcherApi({ getAccessToken, gatewayUrl = getApiGatewayUrl(), fetch: request = globalThis.fetch, timeoutMs = 10_000 }: {
   getAccessToken: () => Promise<string | null>; gatewayUrl?: string; fetch?: typeof fetch; timeoutMs?: number
 }) {
@@ -180,23 +212,19 @@ export function createDispatcherApi({ getAccessToken, gatewayUrl = getApiGateway
         !integer(result.newParcelVersion) || result.newParcelVersion <= command.expectedVersion) throw new DispatcherError('invalid-response')
       return result as unknown as AssignmentResponse
     },
-    async getCourierAssignments(courierSub: string, signal?: AbortSignal) {
-      const items = new Map<string, { assignmentId: string; parcelId: string; assignedAt: string }>()
-      for (let page = 0; page < 50; page++) {
-        const data = await readObject(`/api/v1/assignments?activeOnly=true&page=${page}&size=100`, signal)
-        if (!Array.isArray(data.items) || typeof data.hasNext !== 'boolean') throw new DispatcherError('invalid-response')
-        for (const row of data.items) {
-          if (!isRecord(row) || typeof row.courierSub !== 'string' || typeof row.active !== 'boolean') throw new DispatcherError('invalid-response')
-          if (row.courierSub !== courierSub || !row.active) continue
-          if (typeof row.assignmentId !== 'string' || typeof row.parcelId !== 'string' || typeof row.assignedAt !== 'string') throw new DispatcherError('invalid-response')
-          items.set(row.assignmentId, { assignmentId: row.assignmentId, parcelId: row.parcelId, assignedAt: row.assignedAt })
-        }
-        if (!data.hasNext) return { items: [...items.values()], partial: false }
+    async getCourierWorkload(courierSub: string, page: number, size: number, signal?: AbortSignal): Promise<CourierWorkloadPage> {
+      const target = courierSub.trim()
+      if (!target || target.length > 64 || !integer(page) || !integer(size) || size < 1 || size > 100) {
+        throw new DispatcherError('invalid-pagination')
       }
-      return { items: [...items.values()], partial: true }
-    },
-    getParcel(parcelId: string, signal?: AbortSignal) {
-      return readObject(`/api/v1/parcels/${encodeURIComponent(parcelId)}`, signal)
+      const params = new URLSearchParams({ courierSub: target, activeOnly: 'true', page: String(page), size: String(size) })
+      const data = await readObject(`/api/v1/assignments/workload?${params}`, signal)
+      if (!Array.isArray(data.items) || data.items.length > size || data.currentPage !== page || data.pageSize !== size ||
+        !integer(data.totalElements) || !integer(data.totalPages) || typeof data.hasNext !== 'boolean' ||
+        typeof data.hasPrevious !== 'boolean' || !data.items.every(item => isCourierWorkloadItem(item) && item.active)) {
+        throw new DispatcherError('invalid-response')
+      }
+      return data as unknown as CourierWorkloadPage
     },
     async getParcelList(params: { page?: number; size?: number } = {}, signal?: AbortSignal): Promise<ParcelListResponse> {
       const token = await getAccessToken()
