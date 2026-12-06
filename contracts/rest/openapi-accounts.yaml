@@ -80,7 +80,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminStaffPage'
-        '400': { description: Invalid paging, staff role or business status }
+        '400':
+          description: Invalid paging, staff role or business status
         '401': { description: Missing or invalid bearer token }
         '403': { description: ADMIN role required }
 
