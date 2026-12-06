@@ -31,6 +31,8 @@ In accordance with [SwiftDrop Architecture Baseline v1.3](../../docs/architectur
 - **Graceful Error Translation:** Emits standardized RFC 7807 `ProblemDetail` JSON responses on HTTP 401, 403, and 503 (downstream unavailable) without leaking stack traces or internal topology.
 - **Health Monitoring:** Exposes `/actuator/health` publicly for container probes; keeps internal actuator management endpoints unexposed.
 
+For requests carrying a user JWT, the Gateway checks account access with Accounts. A fresh allow can be reused for the configured TTL. When an unknown or expired allow cannot be confirmed, the Gateway returns a retryable HTTP 503 and includes a five-second retry interval. A known disabled account keeps its HTTP 401 response until Accounts confirms it is active. Anonymous public requests and machine credentials continue through their own policies.
+
 ### 2.2 What the Gateway Does NOT Do
 - **No Database / Persistence:** The Gateway has zero database dependencies, entities, or local storage.
 - **No Business Logic:** Profile persistence, user registration, role assignment, and ownership verification belong exclusively to [Accounts & Partners Service](../accounts-service/) (Issue #5).
