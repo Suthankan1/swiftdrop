@@ -70,7 +70,7 @@ class DeliveryPersistencePostgresIT {
     @DisplayName("Verify clean Flyway V1 migration execution on real PostgreSQL")
     void testFlywayMigrationExecution() {
         var info = flyway.info();
-        assertThat(info.applied()).hasSize(11); // V11 adds partial index on active courier assignments
+        assertThat(info.applied()).hasSize(12); // V12 widens parcels.rate_version to 64 chars
         assertThat(info.applied()[0].getDescription()).isEqualTo("create delivery schema");
         assertThat(info.applied()[0].getVersion().getVersion()).isEqualTo("1");
         assertThat(info.applied()[1].getDescription()).isEqualTo("create delivery assignments schema");
@@ -89,6 +89,8 @@ class DeliveryPersistencePostgresIT {
         assertThat(info.applied()[7].getVersion().getVersion()).isEqualTo("8");
         assertThat(info.applied()[10].getDescription()).isEqualTo("add active assignments partial idx");
         assertThat(info.applied()[10].getVersion().getVersion()).isEqualTo("11");
+        assertThat(info.applied()[11].getDescription()).isEqualTo("widen parcel rate version");
+        assertThat(info.applied()[11].getVersion().getVersion()).isEqualTo("12");
 
         // Verify tables exist in public schema
         List<String> tables = jdbc.queryForList(
