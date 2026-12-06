@@ -26,6 +26,7 @@
   --sd-brand-border: #dde3d4;
   --sd-brand-border-subtle: #edf1e6;
   --sd-brand-muted: #5a6b5c;
+  --sd-customer-heading-text: #047857;
 
   /* Semantic Feedback Tokens */
   --sd-success-bg: #ecfdf5;
@@ -2404,7 +2405,7 @@ ol.timeline-stepper { list-style: none; padding: 0; margin-left: 0; }
   padding-left: 18px;
 }
 .customer-page .page-heading .eyebrow {
-  color: #059669;
+  color: var(--sd-customer-heading-text);
   font-weight: 700;
 }
 
