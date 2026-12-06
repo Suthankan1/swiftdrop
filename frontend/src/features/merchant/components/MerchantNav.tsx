@@ -1,43 +1,52 @@
-import { Link, NavLink } from 'react-router'
+import { Link, matchPath, NavLink, useLocation } from 'react-router'
+import { WorkspaceSectionPicker } from '../../../components/layout/WorkspaceSectionPicker'
+
+const overview = { path: '/merchant', label: 'Overview' }
+const orders = { path: '/merchant/orders', label: 'My orders' }
+const newOrder = { path: '/merchant/orders/new', label: 'New Order' }
+const upload = { path: '/merchant/orders?upload=1', label: 'Upload orders from a file' }
+const integrations = [
+  { path: '/merchant/credentials', label: 'API Credentials' },
+  { path: '/merchant/webhooks', label: 'Webhooks' },
+] as const
+
+const navigationLabel = 'Merchant space sections'
+const sections = [overview, orders, newOrder, upload, ...integrations]
+
+function tabClass({ isActive }: { isActive: boolean }) {
+  return `merchant-nav-tab${isActive ? ' is-active' : ''}`
+}
 
 export function MerchantNav() {
+  const { pathname, search } = useLocation()
+  const currentSection = sections.find(section => section !== upload && matchPath(section.path, pathname))
+  let selected = currentSection?.path ?? overview.path
+  if (currentSection === orders && new URLSearchParams(search).get('upload') === '1') {
+    selected = upload.path
+  }
+  if (!currentSection && matchPath('/merchant/orders/:parcelId', pathname)) {
+    selected = orders.path
+  }
+
   return (
-    <nav className="merchant-sub-nav" aria-label="Merchant space sections">
-      <NavLink
-        end
-        to="/merchant"
-        className={({ isActive }) => `merchant-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        Overview
-      </NavLink>
-      <NavLink
-        end
-        to="/merchant/orders"
-        className={({ isActive }) => `merchant-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        My orders
-      </NavLink>
-      <NavLink
-        to="/merchant/orders/new"
-        className={({ isActive }) => `merchant-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        New Order
-      </NavLink>
-      <Link className="merchant-nav-tab" to="/merchant/orders?upload=1">Upload orders from a file</Link>
-      <details className="store-integrations"><summary>Connect your store</summary><div>
-      <NavLink
-        to="/merchant/credentials"
-        className={({ isActive }) => `merchant-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        API Credentials
-      </NavLink>
-      <NavLink
-        to="/merchant/webhooks"
-        className={({ isActive }) => `merchant-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        Webhooks
-      </NavLink>
-      </div></details>
-    </nav>
+    <>
+      <WorkspaceSectionPicker label={navigationLabel} activePath={selected} sections={sections} />
+      <nav className="merchant-sub-nav" aria-label={navigationLabel}>
+        <NavLink end to={overview.path} className={tabClass}>{overview.label}</NavLink>
+        <NavLink end to={orders.path} className={tabClass}>{orders.label}</NavLink>
+        <NavLink to={newOrder.path} className={tabClass}>{newOrder.label}</NavLink>
+        <Link className="merchant-nav-tab" to={upload.path}>{upload.label}</Link>
+        <details className="store-integrations">
+          <summary>Connect your store</summary>
+          <div>
+            {integrations.map(section => (
+              <NavLink key={section.path} to={section.path} className={tabClass}>
+                {section.label}
+              </NavLink>
+            ))}
+          </div>
+        </details>
+      </nav>
+    </>
   )
 }
