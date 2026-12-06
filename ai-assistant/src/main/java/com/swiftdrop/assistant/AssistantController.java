@@ -68,6 +68,9 @@ public class AssistantController {
             AssistantService.Reply reply = service.chat(history, jwt == null ? null : jwt.getTokenValue());
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                     .body(new ChatResponse(reply.text(), reply.toolsUsed()));
+        } catch (AssistantTurnDeadline.Expired e) {
+            return problem(HttpStatus.GATEWAY_TIMEOUT, "Assistant turn timed out",
+                    "The AI assistant took too long to answer. SwiftDrop keyword help is available.");
         } catch (GeminiClient.GeminiException e) {
             return problem(e.rateLimited() ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.BAD_GATEWAY,
                     "Assistant unavailable", e.getMessage());

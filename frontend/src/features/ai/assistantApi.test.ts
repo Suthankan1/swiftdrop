@@ -29,7 +29,7 @@ describe('assistantApi', () => {
   })
 
   it('maps server statuses to failure kinds', async () => {
-    for (const [status, kind] of [[503, 'not-configured'], [429, 'busy'], [400, 'invalid'], [502, 'unavailable']] as const) {
+    for (const [status, kind] of [[503, 'not-configured'], [429, 'busy'], [400, 'invalid'], [502, 'unavailable'], [504, 'unavailable']] as const) {
       const api = createAssistantApi({ gatewayUrl: 'http://gw', fetch: vi.fn().mockResolvedValue(json({}, status)) })
       await expect(api.chat([{ role: 'user', text: 'hi' }])).rejects.toMatchObject({ kind })
     }

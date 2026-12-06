@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 
+import java.time.Duration;
 import static org.springframework.cloud.gateway.support.RouteMetadataUtils.RESPONSE_TIMEOUT_ATTR;
 
 /**
@@ -23,6 +24,7 @@ public class GatewayRoutesConfig {
 
     private static final int ROUTE_ORDER = 10;
     private static final int SPECIFIC_ROUTE_ORDER = 5;
+    private static final Duration ASSISTANT_CHAT_TIMEOUT = Duration.ofSeconds(25);
 
     @Bean
     public RouteLocator routeLocator(
@@ -107,7 +109,13 @@ public class GatewayRoutesConfig {
                         .uri(deliveryServiceUrl))
 
                 // Read-only composite GraphQL Query API
-                // Optional AI delivery assistant
+                // The chat route allows the assistant to finish its bounded provider turn.
+                .route("ai-assistant-chat", r -> r
+                        .order(SPECIFIC_ROUTE_ORDER)
+                        .path("/api/v1/assistant/chat")
+                        .and().method(HttpMethod.POST)
+                        .metadata(RESPONSE_TIMEOUT_ATTR, ASSISTANT_CHAT_TIMEOUT.toMillis())
+                        .uri(assistantUrl))
                 .route("ai-assistant", r -> r
                         .order(ROUTE_ORDER)
                         .path("/api/v1/assistant/**")
