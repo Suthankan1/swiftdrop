@@ -1,14 +1,19 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from '../../../auth/context'
 import { anonymousAuth } from '../../../test/authFixture'
 import { DispatcherOperations } from './DispatcherOperations'
+import type { CourierWorkloadItem } from '../api/dispatcher'
 import { dashboardFixture, assignmentFixture } from '../testFixtures'
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 const dashboard = (value = dashboardFixture) => json({ data: { dispatcherDashboard: value } })
+const workload = (items: CourierWorkloadItem[], page = 0, total = items.length) => json({
+  items, currentPage: page, pageSize: 10, totalElements: total, totalPages: Math.ceil(total / 10),
+  hasNext: (page + 1) * 10 < total, hasPrevious: page > 0,
+})
 const auth: AuthContextValue = { ...anonymousAuth, snapshot: { status: 'authenticated', subject: 'dispatcher-1', roles: ['DISPATCHER'] }, getAccessToken: async () => 'test-token' }
 function setup(value = auth) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -40,13 +45,13 @@ describe('Dispatcher operations', () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
     expect(JSON.parse(String(vi.mocked(fetch).mock.calls[2]![1]!.body)).variables).toEqual({ pagination: { page: 0, size: 20 } })
   })
-  it('keeps unavailable and partial workloads distinct from an empty result', async () => {
+  it('keeps unavailable or changed workloads distinct from an empty result', async () => {
     let attempts = 0
     vi.mocked(fetch).mockImplementation(async url => {
       if (String(url).endsWith('/graphql')) return dashboard()
-      if (String(url).includes('/assignments?')) {
+      if (String(url).includes('/assignments/workload?')) {
         attempts++
-        return attempts === 1 ? json({}, 503) : json({ items: [assignmentFixture], hasNext: false })
+        return attempts === 1 ? json({}, 503) : workload([{ ...assignmentFixture, parcel: null }])
       }
       return json({}, 503)
     })
@@ -62,10 +67,42 @@ describe('Dispatcher operations', () => {
   it('shows zero parcels only after a successful empty workload read', async () => {
     vi.mocked(fetch).mockImplementation(async url => String(url).endsWith('/graphql')
       ? dashboard({ ...dashboardFixture, availableCouriers: [{ ...dashboardFixture.availableCouriers[0]!, activeAssignmentsCount: 0 }] })
-      : json({ items: [], hasNext: false }))
+      : workload([]))
     setup()
     await userEvent.setup().click(await screen.findByRole('button', { name: 'View 0 parcels' }))
     expect(await screen.findByText('No active parcels for this courier.')).toBeInTheDocument()
+  })
+
+  it('pages one selected courier and renders its inline summary without parcel requests', async () => {
+    const item = (index: number): CourierWorkloadItem => ({
+      ...assignmentFixture, assignmentId: `assignment-${index}`, parcelId: `parcel-${index}`,
+      parcel: { trackingNumber: `SWD-WORKLOAD-${index}`, currentStatus: 'PICKED_UP',
+        pickupAddress: 'Fixture pickup', dropoffAddress: 'Fixture stop', weightKg: 2.5 },
+    })
+    vi.mocked(fetch).mockImplementation(async input => {
+      const request = new URL(String(input))
+      if (request.pathname === '/graphql') return dashboard({
+        ...dashboardFixture, availableCouriers: [{ ...dashboardFixture.availableCouriers[0]!, activeAssignmentsCount: 11 }],
+      })
+      if (request.pathname !== '/api/v1/assignments/workload') return json({}, 404)
+      expect(request.searchParams.get('courierSub')).toBe('courier-1')
+      const page = Number(request.searchParams.get('page'))
+      return workload(page ? [item(11)] : Array.from({length: 10}, (_, index) => item(index + 1)), page, 11)
+    })
+    setup()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'View 11 parcels' }))
+    expect(await screen.findByText('SWD-WORKLOAD-10')).toBeInTheDocument()
+    expect(screen.getByText('Assigned parcels (11)')).toBeInTheDocument()
+    const pager = within(screen.getByRole('navigation', { name: 'Courier workload pagination' }))
+    await user.click(pager.getByRole('button', { name: 'Next page' }))
+    expect(await screen.findByText('SWD-WORKLOAD-11')).toBeInTheDocument()
+    expect(screen.getByText('Fixture pickup → Fixture stop')).toBeInTheDocument()
+    expect(screen.queryByText('SWD-WORKLOAD-10')).not.toBeInTheDocument()
+    const currentPager = within(screen.getByRole('navigation', { name: 'Courier workload pagination' }))
+    expect(currentPager.getByRole('button', { name: 'Next page' })).toBeDisabled()
+    expect(vi.mocked(fetch).mock.calls.map(([input]) => new URL(String(input)).pathname))
+      .toEqual(['/graphql', '/api/v1/assignments/workload', '/api/v1/assignments/workload'])
   })
 
   it('aborts an in-flight assignment read when the panel closes', async () => {

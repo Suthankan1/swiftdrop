@@ -88,6 +88,7 @@ public class SecurityConfig {
 
                         // Dispatcher operations (courier assignment)
                         .pathMatchers(HttpMethod.POST, "/api/v1/assignments").hasAnyRole("DISPATCHER", "ADMIN")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/assignments/workload").hasAnyRole("DISPATCHER", "ADMIN")
 
                         // Courier operations (status patch, proof upload)
                         .pathMatchers(HttpMethod.PATCH, "/api/v1/parcels/*/status").hasAnyRole("COURIER", "DISPATCHER", "ADMIN")

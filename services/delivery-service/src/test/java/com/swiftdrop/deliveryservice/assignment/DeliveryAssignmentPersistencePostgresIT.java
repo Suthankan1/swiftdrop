@@ -1,5 +1,7 @@
 package com.swiftdrop.deliveryservice.assignment;
 
+import com.swiftdrop.deliveryservice.assignment.dto.CourierWorkloadItem;
+import com.swiftdrop.deliveryservice.assignment.exception.AssignmentAccessDeniedException;
 import com.swiftdrop.deliveryservice.core.Parcel;
 import com.swiftdrop.deliveryservice.core.ParcelRepository;
 import com.swiftdrop.deliveryservice.core.ParcelStatus;
@@ -56,10 +58,49 @@ class DeliveryAssignmentPersistencePostgresIT {
     private ParcelRepository parcelRepository;
 
     @Autowired
+    private DeliveryAssignmentService assignmentService;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Test
+    void workloadPagesOneCouriersActiveAssignmentsWithInlineParcels() {
+        UUID firstParcel = createTestParcel();
+        UUID secondParcel = createTestParcel();
+        UUID oldParcel = createTestParcel();
+        UUID unrelatedParcel = createTestParcel();
+        UUID firstAssignment = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        UUID secondAssignment = UUID.fromString("00000000-0000-4000-8000-000000000002");
+        Instant assignedAt = Instant.parse("2026-10-25T12:00:00Z");
+        String courier = "workload-fixture-courier";
+        assignmentRepository.saveAllAndFlush(List.of(
+                new DeliveryAssignment(firstAssignment, firstParcel, courier, "dispatcher", assignedAt, null, true),
+                new DeliveryAssignment(secondAssignment, secondParcel, courier, "dispatcher", assignedAt, null, true),
+                new DeliveryAssignment(UUID.randomUUID(), oldParcel, courier, "dispatcher", assignedAt.minusSeconds(5), assignedAt, false),
+                new DeliveryAssignment(UUID.randomUUID(), unrelatedParcel, "other-courier", "dispatcher", assignedAt.plusSeconds(5), null, true)
+        ));
+        var first = assignmentService.listCourierWorkload(courier, true, 0, 1, List.of("DISPATCHER"));
+        assertThat(first.totalElements()).isEqualTo(2);
+        assertThat(first.hasNext()).isTrue();
+        assertThat(first.items()).singleElement().satisfies(item -> {
+            assertThat(item.assignmentId()).isEqualTo(secondAssignment);
+            assertThat(item.parcelId()).isEqualTo(secondParcel);
+            assertThat(item.parcel().trackingNumber()).startsWith("SWD-ASG-");
+            assertThat(item.parcel().currentStatus()).isEqualTo(ParcelStatus.CREATED);
+            assertThat(item.parcel().weightKg()).isEqualByComparingTo("1.000");
+        });
+        var second = assignmentService.listCourierWorkload(courier, true, 1, 1, List.of("ADMIN"));
+        assertThat(second.hasNext()).isFalse();
+        assertThat(second.items()).extracting(CourierWorkloadItem::assignmentId).containsExactly(firstAssignment);
+        assertThat(assignmentService.listCourierWorkload(courier, false, 0, 10, List.of("DISPATCHER")).totalElements())
+                .isEqualTo(3);
+        assertThat(assignmentService.listCourierWorkload("no-workload", true, 0, 10, List.of("ADMIN")).items()).isEmpty();
+        assertThatThrownBy(() -> assignmentService.listCourierWorkload(courier, true, 0, 1, List.of("COURIER")))
+                .isInstanceOf(AssignmentAccessDeniedException.class);
+    }
 
     @Test
     @DisplayName("Verify partial unique index uq_delivery_assignments_active_parcel exists on PostgreSQL")
