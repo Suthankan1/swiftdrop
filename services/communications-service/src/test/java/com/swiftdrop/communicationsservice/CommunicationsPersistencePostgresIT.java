@@ -20,11 +20,13 @@ import com.swiftdrop.communicationsservice.webhook.WebhookAttemptRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDelivery;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryStatus;
+import com.swiftdrop.communicationsservice.webhook.WebhookEventSnapshot;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscription;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscriptionRepository;
 import com.swiftdrop.communicationsservice.webhook.delivery.WebhookDeliveryExecutionService;
 import com.swiftdrop.communicationsservice.webhook.delivery.WebhookOutcomeCategory;
 import com.swiftdrop.communicationsservice.webhook.delivery.WebhookResponseClassification;
+import com.swiftdrop.communicationsservice.webhook.failure.TerminalFailureVisibilityService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -111,6 +113,43 @@ class CommunicationsPersistencePostgresIT {
 
     @Autowired
     private WebhookDeliveryExecutionService webhookExecution;
+
+    @Autowired
+    private TerminalFailureVisibilityService failureVisibility;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "malformed"})
+    void holdsLegacySnapshotWithoutCreatingAnAttempt(String snapshotType) {
+        UUID merchantId = UUID.randomUUID();
+        WebhookSubscription subscription = webhookSubscriptionRepository.saveAndFlush(new WebhookSubscription(
+                null, merchantId, "https://merchant.example.test/held", "parcel.status.changed.v1", "enc:v1:unused"));
+        WebhookDelivery delivery = new WebhookDelivery(null, subscription.getSubscriptionId(), UUID.randomUUID(),
+                UUID.randomUUID(), merchantId, 1, "fixture-digest");
+        if ("malformed".equals(snapshotType)) delivery.setEventSnapshot("{\"payload\":{}}");
+        delivery.setNextAttemptAt(Instant.now().minusSeconds(5));
+        delivery = webhookDeliveryRepository.saveAndFlush(delivery);
+
+        var result = webhookExecution.executeDelivery(delivery);
+
+        assertThat(result.attemptId()).isNull();
+        assertThat(result.isRetryable()).isFalse();
+        WebhookDelivery held = webhookDeliveryRepository.findById(delivery.getDeliveryId()).orElseThrow();
+        assertThat(held.getStatus()).isEqualTo(WebhookDeliveryStatus.FAILED);
+        assertThat(held.getEventId()).isEqualTo(delivery.getEventId());
+        assertThat(held.getEventSnapshot()).isEqualTo(delivery.getEventSnapshot());
+        assertThat(held.getAttemptCount()).isZero();
+        assertThat(held.getLeaseToken()).isNull();
+        assertThat(held.getNextAttemptAt()).isNull();
+        assertThat(webhookDeliveryRepository.findDueDeliveries(
+                WebhookDeliveryStatus.PENDING, Instant.now().plusSeconds(3600),
+                org.springframework.data.domain.PageRequest.of(0, 100)))
+                .extracting(WebhookDelivery::getDeliveryId).doesNotContain(held.getDeliveryId());
+        assertThat(webhookAttemptRepository.findTopByDeliveryIdOrderByAttemptedAtDesc(held.getDeliveryId())).isEmpty();
+        var evidence = failureVisibility.inspectDeliveryFailure(held.getDeliveryId(), merchantId).orElseThrow();
+        assertThat(evidence.sanitizedErrorReason()).isEqualTo(WebhookEventSnapshot.RECOVERY_REASON);
+        assertThat(evidence.lastAttemptAt()).isNull();
+        assertThat(failureVisibility.inspectDeliveryFailure(held.getDeliveryId(), UUID.randomUUID())).isEmpty();
+    }
 
     @Test
     @DisplayName("A. Flyway applies V1 through V6 cleanly on real PostgreSQL communications_db")

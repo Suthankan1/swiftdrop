@@ -1,13 +1,13 @@
 package com.swiftdrop.communicationsservice.webhook.delivery;
 
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ObjectNode;
 import com.swiftdrop.communicationsservice.consumer.event.ParcelStatusChangedEvent;
 import com.swiftdrop.communicationsservice.webhook.WebhookAttempt;
 import com.swiftdrop.communicationsservice.webhook.WebhookAttemptRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDelivery;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryStatus;
+import com.swiftdrop.communicationsservice.webhook.WebhookEventSnapshot;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscription;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscriptionRepository;
 import com.swiftdrop.communicationsservice.webhook.exception.InvalidWebhookDestinationException;
@@ -159,7 +159,7 @@ public class WebhookDeliveryExecutionService {
     }
 
     /**
-     * Executes a delivery attempt for the given delivery job using canonical payload derived from job metadata.
+     * Executes a delivery attempt for the given delivery job using its original event snapshot.
      */
     public WebhookAttemptResult executeDelivery(WebhookDelivery delivery) {
         return executeDelivery(delivery, (String) null);
@@ -174,8 +174,7 @@ public class WebhookDeliveryExecutionService {
             try {
                 payloadJson = jsonMapper.writeValueAsString(event);
             } catch (Exception ex) {
-                log.warn("Failed to serialize ParcelStatusChangedEvent envelope [eventId={}]. Falling back to canonical payload.",
-                        delivery.getEventId(), ex);
+                log.warn("Could not serialize parcel event [eventId={}]. Checking the stored snapshot.", delivery.getEventId());
             }
         }
         return executeDelivery(delivery, payloadJson);
@@ -243,6 +242,11 @@ public class WebhookDeliveryExecutionService {
             throw new IllegalStateException("Webhook delivery lease is no longer current");
         }
 
+        String resolvedPayload = payloadJson == null || payloadJson.isBlank() ? delivery.getEventSnapshot() : payloadJson;
+        if (!WebhookEventSnapshot.matches(delivery, resolvedPayload)) {
+            return inTransaction(() -> holdForSnapshotRecovery(delivery, leaseToken));
+        }
+
         // 2. Resolve subscription
         WebhookSubscription subscription = webhookSubscriptionRepository.findById(delivery.getSubscriptionId())
                 .orElse(null);
@@ -289,15 +293,10 @@ public class WebhookDeliveryExecutionService {
                     delivery.getAttemptCount(), classification, attempt);
         }
 
-        // 5. Canonical payload construction
-        String resolvedPayload = (payloadJson != null && !payloadJson.isBlank())
-                ? payloadJson.trim()
-                : buildCanonicalPayload(delivery);
-
-        // 6. Generate cryptographic signature header
+        // 5. Sign the validated original payload.
         WebhookSignature signature = webhookSigner.generateSignature(resolvedPayload, plaintextSecret);
 
-        // 7. Execute HTTP dispatch OUTSIDE database transaction
+        // 6. Execute HTTP dispatch OUTSIDE database transaction
         int currentAttemptNumber = (delivery.getAttemptCount() != null ? delivery.getAttemptCount() : 0) + 1;
         log.info("Dispatching webhook attempt #{} [deliveryId={}, subscriptionId={}, eventId={}]",
                 currentAttemptNumber, deliveryId, delivery.getSubscriptionId(), delivery.getEventId());
@@ -325,7 +324,7 @@ public class WebhookDeliveryExecutionService {
                 deliveryId, classification.outcomeCategory(), classification.httpStatusCode(),
                 classification.responseTimeMs(), classification.isRetryable());
 
-            // 8. Persist the attempt and update the owned job in one transaction
+            // 7. Persist the attempt and update the owned job in one transaction
             final WebhookResponseClassification outcome = classification;
             WebhookAttempt savedAttempt = inTransaction(() -> persistAttemptAndUpdateDelivery(delivery, leaseToken, outcome));
 
@@ -345,6 +344,27 @@ public class WebhookDeliveryExecutionService {
                     savedAttempt
             );
         });
+    }
+
+    private WebhookAttemptResult holdForSnapshotRecovery(WebhookDelivery delivery, UUID leaseToken) {
+        UUID deliveryId = delivery.getDeliveryId();
+        var held = webhookDeliveryRepository.lockClaimedDelivery(deliveryId, WebhookDeliveryStatus.PROCESSING, leaseToken);
+        if (held.isPresent()) {
+            WebhookDelivery current = held.get();
+            current.setStatus(WebhookDeliveryStatus.FAILED);
+            current.setNextAttemptAt(null);
+            current.setLeaseToken(null);
+            current.setUpdatedAt(clock.instant());
+            webhookDeliveryRepository.save(current);
+            copyOutcome(current, delivery);
+            log.warn("Webhook held for event snapshot recovery [deliveryId={}, eventId={}]", deliveryId, delivery.getEventId());
+        } else {
+            webhookDeliveryRepository.findById(deliveryId).ifPresent(current -> copyOutcome(current, delivery));
+        }
+        var outcome = new WebhookResponseClassification(
+                WebhookOutcomeCategory.CLIENT_ERROR, false, false, null, null, WebhookEventSnapshot.RECOVERY_REASON, null);
+        return new WebhookAttemptResult(deliveryId, null, delivery.getStatus(),
+                delivery.getAttemptCount() != null ? delivery.getAttemptCount() : 0, outcome, null);
     }
 
     /**
@@ -517,38 +537,6 @@ public class WebhookDeliveryExecutionService {
         double r = randomSupplier != null ? randomSupplier.getAsDouble() : 0.5;
         long jittered = Math.round(min + r * (max - min));
         return Math.max(1, Math.min(dispatchProperties.getMaxBackoffSeconds(), jittered));
-    }
-
-    /**
-     * Constructs canonical JSON payload matching contracts/events/parcel.status.changed.v1.schema.json.
-     */
-    public String buildCanonicalPayload(WebhookDelivery delivery) {
-        // The producer's event is the canonical payload; rebuild only for jobs created before it was stored.
-        if (delivery.getEventSnapshot() != null && !delivery.getEventSnapshot().isBlank()) {
-            return delivery.getEventSnapshot();
-        }
-        ObjectNode root = jsonMapper.createObjectNode();
-        root.put("eventId", delivery.getEventId().toString());
-        root.put("eventType", "parcel.status.changed.v1");
-        root.put("schemaVersion", "1.0.0");
-        root.put("aggregateId", delivery.getParcelId().toString());
-        root.put("aggregateType", "PARCEL");
-        root.put("aggregateVersion", delivery.getStateVersion());
-        root.put("occurredAt", (delivery.getCreatedAt() != null ? delivery.getCreatedAt() : clock.instant()).toString());
-        root.put("correlationId", delivery.getDeliveryId().toString());
-        root.put("producer", "delivery-operations");
-
-        ObjectNode payloadNode = root.putObject("payload");
-        payloadNode.put("parcelId", delivery.getParcelId().toString());
-        payloadNode.putNull("trackingNumber");
-        payloadNode.putNull("oldStatus");
-        payloadNode.putNull("newStatus");
-        payloadNode.putNull("reason");
-        payloadNode.put("merchantId", delivery.getMerchantId().toString());
-        payloadNode.putNull("courierSub");
-        payloadNode.putNull("cityOrZone");
-
-        return root.toString();
     }
 
     private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
