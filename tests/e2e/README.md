@@ -25,8 +25,8 @@ Negative security tests verify:
 tests/e2e/
 ├── README.md                              # This documentation
 ├── __init__.py                            # Package init
-├── test_customer_courier_journey.py      # Unittest suite covering all 20 acceptance criteria
-├── run_customer_courier_e2e.py            # Master test runner with live service discovery
+├── test_customer_courier_journey.py      # In-process journey and security fixtures
+├── run_customer_courier_e2e.py            # Fixture runner and machine-readable results
 └── reports/
     └── customer_courier_e2e_results.json  # Machine-readable sanitized audit report
 ```
@@ -42,11 +42,11 @@ In addition, frontend browser/DOM acceptance journeys are located at:
 # Discover and run unit tests
 python3 -m unittest discover tests/e2e
 
-# Run master runner with automated preflight checks and JSON report generation
+# Run the in-process fixtures and write their JSON report
 python3 tests/e2e/run_customer_courier_e2e.py
 
-# Run in strict mode (fails if Docker Compose services are offline)
-python3 tests/e2e/run_customer_courier_e2e.py --strict-live
+# Run the separate live suite against an authorized disposable local stack
+SWIFTDROP_LIVE_E2E=1 python3 -m pytest tests/e2e/live/test_live_journeys.py -q
 ```
 
 ### 2. Frontend React / Vitest Acceptance Journeys
@@ -58,7 +58,7 @@ npm test -- src/test/e2e/customerCourierJourneys.test.tsx --run
 
 ## Runtime Modes
 
-1. **Standalone Harness Mode (Default when local Docker daemon is offline):**
-   Executes complete state-machine, contract invariants, JWT role scoping, and negative security checks in-process. Does not require external databases or running containers.
-2. **Live Service Discovery Mode:**
-   Automatically detects running backend services (Ports: 8080 Gateway, 8081 Accounts, 8082 Pricing, 8083 Delivery, 8090 Keycloak) and performs live TCP/HTTP interactions.
+- **Standalone harness (default).** Runs in-process booking, assignment, lifecycle, authorization and tracking fixtures. The report records `STANDALONE_HARNESS` even if local services are listening. Successful fixture assertions are listed in `passedChecks` and their criteria carry a fixture label.
+- **Live HTTP suite (explicit opt-in).** The existing live suite uses the gateway on port 8080 and Keycloak on port 8090. A standard local profile also exposes Accounts on 8081, Pricing on 8082 and Delivery on 8083. Run the live suite only against a disposable stack with synthetic data. Check that required cases executed and were not skipped.
+
+The runner preserves the report path and summary counters. It adds the requested mode, outcome, skip count and names of successful checks. `--strict-live` currently returns a nonzero status and records `NOT_EXECUTED` without running fixtures. A listener on a local port never establishes a live journey result.
