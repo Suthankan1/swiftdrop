@@ -4,6 +4,7 @@ import com.swiftdrop.deliveryservice.booking.ParcelBookingController;
 import com.swiftdrop.deliveryservice.booking.BookingService;
 import com.swiftdrop.deliveryservice.assignment.controller.AssignmentController;
 import com.swiftdrop.deliveryservice.proof.controller.ProofController;
+import com.swiftdrop.deliveryservice.query.controller.MerchantOrderQueryController;
 import com.swiftdrop.deliveryservice.query.controller.ParcelQueryController;
 import com.swiftdrop.deliveryservice.receipt.controller.ReceiptController;
 import com.swiftdrop.deliveryservice.sse.controller.ParcelSseController;
@@ -22,7 +23,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = {ReceiptController.class, StatusController.class, AssignmentController.class, ParcelQueryController.class, ProofController.class, ParcelSseController.class, ParcelBookingController.class, MerchantParcelBookingController.class, PublicTrackingController.class}))
+@WebMvcTest(excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = {
+        ReceiptController.class, StatusController.class, AssignmentController.class, ParcelQueryController.class,
+        MerchantOrderQueryController.class, ProofController.class, ParcelSseController.class,
+        ParcelBookingController.class, MerchantParcelBookingController.class, PublicTrackingController.class
+}))
 @Import(BookingFoundationSecurity.class)
 class BookingExposureTest {
     @Autowired MockMvc mvc;
