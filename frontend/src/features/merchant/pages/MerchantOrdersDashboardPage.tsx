@@ -1,6 +1,6 @@
 import { useOutletContext, useSearchParams } from 'react-router'
 import { useActiveDeliveryAreas } from '../../customer/hooks/useActiveDeliveryAreas'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '../../../auth/context'
 import { Button } from '../../../components/ui/Button'
@@ -10,17 +10,14 @@ import {
   MerchantDashboardError,
 } from '../api/merchantDashboard'
 import { createDeliveryApi, triggerBlobDownload } from '../../customer/api/delivery'
-import type { MerchantOrderSummaryItem } from '../api/merchantDashboardContracts'
 import { MerchantOrderSummaryCards } from '../components/MerchantOrderSummaryCards'
 import { MerchantOrderFilterBar } from '../components/MerchantOrderFilterBar'
 import { MerchantOrderTable } from '../components/MerchantOrderTable'
 import { BulkOrderUploadModal } from '../components/BulkOrderUploadModal'
 import { CustomerTrackingModal } from '../../customer/components/CustomerTrackingModal'
-import { ACTIVE_STATUSES, formatDateTime, merchantOrdersCsv } from '../components/merchantUiUtils'
+import { formatDateTime, merchantOrdersCsv } from '../components/merchantUiUtils'
 import { merchantReadRetry } from '../api/merchantReadRetry'
 import './MerchantOrdersDashboard.css'
-
-const MAX_ORDER_PAGES = 50
 
 export interface MerchantOrdersDashboardPageProps {
   apiOverride?: ReturnType<typeof createMerchantDashboardApi>
@@ -80,32 +77,21 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
     retryDelay: attempt => 250 * 2 ** attempt,
   })
 
-  // Query owns cancellation and deduplication, including subject changes and unmount.
-  const allOrdersQuery = useQuery({
-    queryKey: ['private', 'merchant-all-orders', subject, query.data?.merchantId],
-    enabled: isMerchant && !!subject && !!query.data,
-    queryFn: async ({ signal }) => {
-      const collected: MerchantOrderSummaryItem[] = []
-      let page = 0
-      let hasNext = true
-      while (hasNext && page < MAX_ORDER_PAGES) {
-        const result = await deliveryApi.getCustomerDeliveries({ page, size: 100 }, signal)
-        signal.throwIfAborted()
-        for (const item of result.items) {
-          if (item.merchantId === undefined) return { orders: null, truncated: false }
-          if (item.merchantId !== query.data?.merchantId) continue
-          collected.push({
-              parcelId: item.parcelId, trackingNumber: item.trackingNumber,
-              currentStatus: item.currentStatus, weightKg: item.weightKg ?? Number.NaN,
-              feeMinorUnits: item.amountMinorUnits, currency: item.currency,
-              createdAt: item.createdAt, lastStatusUpdate: item.updatedAt ?? '',
-          })
-        }
-        hasNext = result.hasNext
-        page++
-      }
-      return { orders: collected, truncated: hasNext }
-    },
+  const search = searchQuery.trim()
+  const [debouncedSearch, setDebouncedSearch] = useState(search)
+  useEffect(() => {
+    if (search === debouncedSearch) return
+    const timer = setTimeout(() => setDebouncedSearch(search), 250)
+    return () => clearTimeout(timer)
+  }, [search, debouncedSearch])
+
+  const isSearchPending = search !== debouncedSearch
+  const ordersQuery = useQuery({
+    queryKey: ['private', 'merchant-orders', subject, query.data?.merchantId, statusFilter, debouncedSearch, currentPage],
+    enabled: isMerchant && !!subject && !!query.data && !isSearchPending,
+    queryFn: ({ signal }) => dashboardApi.getOrders({
+      page: currentPage, size: pageSize, search: debouncedSearch, status: statusFilter,
+    }, signal),
     retry: merchantReadRetry,
     retryDelay: attempt => 250 * 2 ** attempt,
     gcTime: 0,
@@ -113,14 +99,13 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
   })
   const accessDenied = query.error instanceof MerchantDashboardError &&
     (query.error.kind === 'forbidden' || query.error.kind === 'auth-required')
-  const allOrders = allOrdersQuery.data?.orders ?? null
-  const allOrdersState = {
-    loading: allOrdersQuery.isFetching,
-    error: allOrdersQuery.isError ? 'All orders could not be loaded. Previously loaded orders remain visible. Try loading the full history again.' : null,
-    truncated: allOrdersQuery.data?.truncated ?? false,
-  }
-
-  const recentOrders = allOrders ?? query.data?.recentOrders
+  const visibleOrders = isSearchPending ? undefined : ordersQuery.data
+  const orders = visibleOrders?.items ?? []
+  const isOrdersLoading = isSearchPending || ordersQuery.isPending
+  const lastPage = visibleOrders && Math.max(0, visibleOrders.totalPages - 1)
+  useEffect(() => {
+    if (lastPage !== undefined && currentPage > lastPage) setCurrentPage(lastPage)
+  }, [currentPage, lastPage, setCurrentPage])
 
   const summaryCounts = {
     total: query.data?.totalOrdersCount ?? 0,
@@ -129,14 +114,10 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
     failed: query.data?.failedOrdersCount ?? 0,
   }
 
-  function loadAllOrders() {
-    if (!allOrdersQuery.isFetching) void allOrdersQuery.refetch({ cancelRefetch: false })
-  }
-
   function refreshOrders() {
-    if (query.isFetching || allOrdersQuery.isFetching) return
+    if (query.isFetching || ordersQuery.isFetching || isSearchPending) return
     void query.refetch({ cancelRefetch: false })
-    void allOrdersQuery.refetch({ cancelRefetch: false })
+    void ordersQuery.refetch({ cancelRefetch: false })
   }
 
   async function handleDownloadReceipt(parcelId: string) {
@@ -149,30 +130,6 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
       setReceiptState({ parcelId: null, error: 'The receipt could not be downloaded. Please try again.' })
     }
   }
-
-  // Filter orders according to active criteria
-  const filteredOrders = useMemo(() => {
-    if (!recentOrders) return []
-
-    return recentOrders.filter((order) => {
-      // 1. Status Filter
-      if (statusFilter === 'ACTIVE') {
-        if (!ACTIVE_STATUSES.includes(order.currentStatus)) return false
-      } else if (statusFilter !== 'ALL') {
-        if (order.currentStatus !== statusFilter) return false
-      }
-
-      // 2. Search Query
-      if (searchQuery.trim()) {
-        const queryNorm = searchQuery.trim().toLowerCase()
-        const trackMatch = order.trackingNumber.toLowerCase().includes(queryNorm)
-        const idMatch = order.parcelId.toLowerCase().includes(queryNorm)
-        if (!trackMatch && !idMatch) return false
-      }
-
-      return true
-    })
-  }, [recentOrders, statusFilter, searchQuery])
 
   const handleStatusFilterChange = (newStatus: string) => {
     setStatusFilter(newStatus)
@@ -258,15 +215,15 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
               searchQuery={searchQuery}
               onSearchQueryChange={handleSearchQueryChange}
               onRefresh={refreshOrders}
-              isRefreshing={query.isFetching || allOrdersState.loading}
+              isRefreshing={query.isFetching || ordersQuery.isFetching || isSearchPending}
               exportAction={
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={filteredOrders.length === 0}
+                  disabled={orders.length === 0 || ordersQuery.isFetching}
                   aria-describedby="orders-export-hint"
                   onClick={() => {
-                    const blob = new Blob([merchantOrdersCsv(filteredOrders)], { type: 'text/csv;charset=utf-8' })
+                    const blob = new Blob([merchantOrdersCsv(orders)], { type: 'text/csv;charset=utf-8' })
                     const url = URL.createObjectURL(blob)
                     const link = document.createElement('a')
                     link.href = url
@@ -275,37 +232,39 @@ export function MerchantOrdersDashboardPage({ apiOverride }: MerchantOrdersDashb
                     URL.revokeObjectURL(url)
                   }}
                 >
-                  Export CSV
+                  Export page CSV
                 </Button>
               }
             />
             <div className="orders-list-meta">
-              <p className="muted" role="status">
-                {filteredOrders.length} of {recentOrders?.length ?? 0} orders
-                {allOrders ? (allOrdersState.truncated ? ' · partial history (first 5,000 parcels checked)' : ' · full history') : ' · recent'}
-              </p>
-              {(allOrdersState.error || allOrdersQuery.data?.orders === null) && (
-                <Button variant="ghost" size="sm" isLoading={allOrdersState.loading}
-                  onClick={() => void loadAllOrders()}>
-                  Load full history
-                </Button>
+              {visibleOrders && (
+                <p className="muted" role="status">{orders.length} of {visibleOrders.totalElements} matching orders</p>
               )}
-              <span id="orders-export-hint" className="muted">CSV includes loaded orders matching your filters.</span>
+              <span id="orders-export-hint" className="muted">CSV includes orders on this page.</span>
             </div>
-            {allOrdersQuery.data?.orders === null && <p role="status">Full business history is unavailable. Showing recent business orders.</p>}
-            {allOrdersState.error && <p role="alert">{allOrdersState.error}</p>}
+            {isOrdersLoading && <p role="status">Loading orders…</p>}
+            {ordersQuery.isError && !isSearchPending && (
+              <div role="alert">
+                <p>Order history could not be loaded.</p>
+                <Button variant="secondary" disabled={ordersQuery.isFetching}
+                  onClick={() => void ordersQuery.refetch({ cancelRefetch: false })}>Retry orders</Button>
+              </div>
+            )}
             {receiptState.error && <p role="alert">{receiptState.error}</p>}
-            <MerchantOrderTable
-              orders={filteredOrders}
-              currentPage={currentPage}
-              pageSize={pageSize}
-              totalItems={filteredOrders.length}
-              onPageChange={(newPage) => setCurrentPage(newPage)}
-              onSelectTracking={handleOpenTrackingModal}
-              isLoading={query.isFetching}
-              hasFiltersApplied={statusFilter !== 'ALL' || searchQuery.trim().length > 0}
-              onResetFilters={handleResetFilters}
-            />
+            {visibleOrders && !ordersQuery.isError && (
+              <MerchantOrderTable
+                orders={orders}
+                currentPage={visibleOrders.currentPage}
+                pageSize={visibleOrders.pageSize}
+                totalItems={visibleOrders.totalElements}
+                totalPages={visibleOrders.totalPages}
+                onPageChange={setCurrentPage}
+                onSelectTracking={handleOpenTrackingModal}
+                isLoading={ordersQuery.isFetching}
+                hasFiltersApplied={statusFilter !== 'ALL' || search.length > 0}
+                onResetFilters={handleResetFilters}
+              />
+            )}
           </div>
         </div>
       )}

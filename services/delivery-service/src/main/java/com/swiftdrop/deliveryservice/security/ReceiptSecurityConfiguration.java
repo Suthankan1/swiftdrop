@@ -56,6 +56,7 @@ public class ReceiptSecurityConfiguration {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/tracking", "/api/v1/tracking/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/merchant/parcels").hasRole("MERCHANT")
                         .requestMatchers(HttpMethod.POST, "/api/v1/merchant/parcels").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/parcels/*/receipt").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/parcels/*/events").authenticated()

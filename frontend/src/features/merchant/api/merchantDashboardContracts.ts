@@ -7,11 +7,21 @@ export interface MerchantOrderSummaryItem {
   parcelId: string
   trackingNumber: string
   currentStatus: ParcelStatus
-  weightKg: number
+  weightKg: number | null
   feeMinorUnits: number
   currency: string
   createdAt: string
   lastStatusUpdate: string
+}
+
+export interface MerchantOrdersPage {
+  items: MerchantOrderSummaryItem[]
+  currentPage: number
+  pageSize: number
+  totalElements: number
+  totalPages: number
+  hasNext: boolean
+  hasPrevious: boolean
 }
 
 export interface MerchantDashboardData {

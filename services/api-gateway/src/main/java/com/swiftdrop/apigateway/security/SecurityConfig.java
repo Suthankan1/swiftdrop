@@ -97,6 +97,8 @@ public class SecurityConfig {
                         // Customer parcel booking
                         .pathMatchers(HttpMethod.POST, "/api/v1/parcels").hasAnyRole("CUSTOMER", "MERCHANT", "ADMIN")
 
+                        .pathMatchers(HttpMethod.GET, "/api/v1/merchant/parcels").hasRole("MERCHANT")
+
                         // Merchant machine order API (permits Bearer JWT with MERCHANT/ADMIN or valid X-API-Key)
                         .pathMatchers(HttpMethod.POST, "/api/v1/merchant/parcels").hasAnyRole("MERCHANT", "ADMIN")
 

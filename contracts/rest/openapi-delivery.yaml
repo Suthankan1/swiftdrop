@@ -626,6 +626,48 @@ paths:
                 $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
 
   /api/v1/merchant/parcels:
+    get:
+      summary: Page the approved merchant's business orders
+      description: The caller's tenant is resolved from Accounts. Only that tenant's parcels enter the rows and totals. Results are sorted by creation time and parcel ID, both descending. Machine booking keys cannot read this endpoint.
+      operationId: listMerchantOrders
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: status
+          in: query
+          schema:
+            type: string
+            default: ALL
+            enum: [ALL, ACTIVE, CREATED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, FAILED]
+        - name: q
+          in: query
+          description: Case-insensitive substring of the tracking reference or parcel ID.
+          schema: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: Matching merchant order page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedMerchantOrderResponse'
+        '400':
+          description: Invalid search, status or pagination
+          content:
+            application/problem+json:
+              schema:
+                $ref: 'problem-detail.yaml#/components/schemas/ProblemDetail'
+        '401':
+          description: Missing or invalid merchant bearer token
+        '403':
+          description: Caller lacks an approved merchant account
+        '503':
+          description: Accounts cannot confirm merchant access
     post:
       summary: Create parcel delivery via secured merchant API
       description: |
@@ -862,6 +904,36 @@ components:
         deliveryNotes:
           type: string
           example: "Leave at security desk if recipient unavailable."
+
+    PagedMerchantOrderResponse:
+      type: object
+      required: [items, currentPage, pageSize, totalElements, totalPages, hasNext, hasPrevious]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MerchantOrderSummary'
+        currentPage: { type: integer, minimum: 0 }
+        pageSize: { type: integer, minimum: 1, maximum: 100 }
+        totalElements: { type: integer, format: int64, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+        hasNext: { type: boolean }
+        hasPrevious: { type: boolean }
+
+    MerchantOrderSummary:
+      type: object
+      required: [parcelId, trackingNumber, currentStatus, weightKg, feeMinorUnits, currency, createdAt, lastStatusUpdate]
+      properties:
+        parcelId: { type: string, format: uuid }
+        trackingNumber: { type: string }
+        currentStatus:
+          type: string
+          enum: [CREATED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, FAILED]
+        weightKg: { type: number, nullable: true }
+        feeMinorUnits: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastStatusUpdate: { type: string, format: date-time }
 
     MerchantBookParcelRequest:
       type: object

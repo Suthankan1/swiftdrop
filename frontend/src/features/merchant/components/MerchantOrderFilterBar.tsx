@@ -32,6 +32,7 @@ export function MerchantOrderFilterBar({
           <input
             id="order-search-input"
             type="search"
+          maxLength={64}
             className="form-control search-input"
             placeholder="Tracking number or parcel ID"
             value={searchQuery}

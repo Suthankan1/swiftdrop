@@ -7,7 +7,7 @@ import type { AuthContextValue } from '../../../auth/context'
 import type { SwiftDropRole } from '../../../auth/contracts'
 import { anonymousAuth, TestProviders } from '../../../test/authFixture'
 import { merchantFixture } from '../../../test/fixtures'
-import type { MerchantDashboardData } from '../api/merchantDashboardContracts'
+import type { MerchantDashboardData, MerchantOrderSummaryItem } from '../api/merchantDashboardContracts'
 import { formatDateTime } from '../components/merchantUiUtils'
 
 // Merchant A (Primary)
@@ -135,48 +135,62 @@ function renderOrdersDashboard(auth: AuthContextValue, route = '/merchant/orders
   )
 }
 
+function merchantPage(input: RequestInfo | URL, orders: MerchantOrderSummaryItem[]) {
+  const params = new URL(String(input)).searchParams
+  const page = Number(params.get('page'))
+  const size = Number(params.get('size'))
+  const search = params.get('q')?.toLowerCase() ?? ''
+  const status = params.get('status')
+  const matching = orders.filter(order => {
+    const matchesStatus = status === 'ALL' || status === order.currentStatus ||
+      (status === 'ACTIVE' && !['DELIVERED', 'FAILED'].includes(order.currentStatus))
+    return matchesStatus && [order.trackingNumber, order.parcelId].some(value => value.toLowerCase().includes(search))
+  })
+  const totalPages = Math.ceil(matching.length / size)
+  return Response.json({ items: matching.slice(page * size, (page + 1) * size),
+    currentPage: page, pageSize: size, totalElements: matching.length, totalPages,
+    hasNext: page + 1 < totalPages, hasPrevious: page > 0 })
+}
+
+function merchantProvider(input: RequestInfo | URL, dashboard = mockMerchantADashboardData, orders = dashboard.recentOrders) {
+  const path = new URL(String(input)).pathname
+  if (path === '/graphql') return Response.json({ data: { merchantDashboard: dashboard } })
+  if (path === '/api/v1/merchant/parcels') return merchantPage(input, orders)
+  return new Response(null, { status: 404 })
+}
+
 describe('MerchantOrdersDashboardPage', () => {
-  it('preserves the authoritative update when recent orders switch to full history', async () => {
+  it('uses the authoritative order page timestamp without reading personal parcels', async () => {
     const recent = mockMerchantADashboardData.recentOrders[2]!
     let complete!: (response: Response) => void
     const full = new Promise<Response>(resolve => { complete = resolve })
-    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
-      if (String(url).includes('/graphql')) return new Response(JSON.stringify({ data: { merchantDashboard: {
-        ...mockMerchantADashboardData, recentOrders: [recent],
-      } } }))
-      return full
-    }))
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (new URL(String(input)).pathname === '/api/v1/merchant/parcels') return full
+      return merchantProvider(input, { ...mockMerchantADashboardData, recentOrders: [recent] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
     renderOrdersDashboard(authenticatedMerchant())
-    expect(await screen.findByText(formatDateTime(recent.lastStatusUpdate))).toBeInTheDocument()
-    await act(async () => complete(new Response(JSON.stringify({
-      items: [mockMerchantADashboardData.merchantId, null, mockMerchantBDashboardData.merchantId].map((merchantId, index) => ({
-        ...recent, merchantId, parcelId: index ? 'excluded-' + index : recent.parcelId,
-        trackingNumber: index ? 'EXCLUDED-' + index : recent.trackingNumber,
-        amountMinorUnits: recent.feeMinorUnits, updatedAt: recent.lastStatusUpdate,
-      })), totalElements: 3,
-      totalPages: 1, currentPage: 0, pageSize: 100, hasNext: false, hasPrevious: false,
-    }))))
-    expect(await screen.findByText(/1 of 1 orders.*full history/i)).toBeInTheDocument()
-    expect(screen.queryByText(/EXCLUDED-/)).not.toBeInTheDocument()
+    expect(await screen.findByText('Loading orders…')).toBeInTheDocument()
+    await act(async () => complete(merchantPage('http://localhost/api/v1/merchant/parcels?page=0&size=10&status=ALL', [recent])))
+    expect(await screen.findByText('1 of 1 matching orders')).toBeInTheDocument()
     const row = screen.getByText(recent.trackingNumber).closest('tr')!
     expect(within(row).getByText(formatDateTime(recent.lastStatusUpdate))).toBeInTheDocument()
     expect(within(row).queryByText(formatDateTime(recent.createdAt))).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname)).not.toContain('/api/v1/parcels')
   })
-  it('falls back to verified business orders if history does not include tenant identity', async () => {
+
+  it('reports access denial on the order page without substituting recent rows', async () => {
     const recent = mockMerchantADashboardData.recentOrders[0]!
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).endsWith('/graphql')) return Response.json({ data: { merchantDashboard: {
-        ...mockMerchantADashboardData, totalOrdersCount: 42, recentOrders: [recent],
-      } } })
-      return Response.json({ items: [{ ...recent, trackingNumber: 'UNKNOWN-OWNER', amountMinorUnits: 100 }],
-        totalElements: 1, totalPages: 1, currentPage: 0, pageSize: 100, hasNext: false, hasPrevious: false })
+      if (new URL(String(input)).pathname === '/api/v1/merchant/parcels') return new Response(null, { status: 403 })
+      return merchantProvider(input, { ...mockMerchantADashboardData, totalOrdersCount: 42, recentOrders: [recent] })
     }))
     renderOrdersDashboard(authenticatedMerchant())
-    expect(await screen.findByText(/Full business history is unavailable/)).toBeInTheDocument()
-    expect(screen.getByText(recent.trackingNumber)).toBeInTheDocument()
-    expect(screen.queryByText('UNKNOWN-OWNER')).not.toBeInTheDocument()
+    expect(await screen.findByText('Order history could not be loaded.')).toBeInTheDocument()
+    expect(screen.queryByText(recent.trackingNumber)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Total business orders 42' })).toBeInTheDocument()
   })
+
   beforeEach(() => {
     localStorage.clear()
     sessionStorage.clear()
@@ -202,16 +216,7 @@ describe('MerchantOrdersDashboardPage', () => {
   })
 
   it('renders authorized merchant dashboard with real orders and authoritative state counts', async () => {
-    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
-      const urlStr = url.toString()
-      if (urlStr.includes('/graphql')) {
-        return new Response(JSON.stringify({ data: { merchantDashboard: mockMerchantADashboardData } }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      return new Response(null, { status: 404 })
-    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => merchantProvider(input))
     vi.stubGlobal('fetch', fetchMock)
 
     const auth = authenticatedMerchant(merchantA)
@@ -248,12 +253,7 @@ describe('MerchantOrdersDashboardPage', () => {
 
   it('filters table rows when selecting quick state filter buttons', async () => {
     const user = userEvent.setup()
-    const fetchMock = vi.fn(async () => {
-      return new Response(JSON.stringify({ data: { merchantDashboard: mockMerchantADashboardData } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
-    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => merchantProvider(input))
     vi.stubGlobal('fetch', fetchMock)
 
     const auth = authenticatedMerchant(merchantA)
@@ -266,8 +266,8 @@ describe('MerchantOrdersDashboardPage', () => {
     await user.click(activeBtn)
 
     // Active dispatches (ALPH1 and ALPH2) should be visible; Delivered and Failed should be filtered out
-    expect(screen.getByText('SWD-20261027-ALPH1')).toBeInTheDocument()
-    expect(screen.getByText('SWD-20261027-ALPH2')).toBeInTheDocument()
+    expect(await screen.findByText('SWD-20261027-ALPH1')).toBeInTheDocument()
+    expect(await screen.findByText('SWD-20261027-ALPH2')).toBeInTheDocument()
     expect(screen.queryByText('SWD-20261027-ALPH3')).not.toBeInTheDocument()
     expect(screen.queryByText('SWD-20261027-ALPH4')).not.toBeInTheDocument()
 
@@ -276,24 +276,19 @@ describe('MerchantOrdersDashboardPage', () => {
     await user.click(deliveredBtn)
 
     expect(screen.queryByText('SWD-20261027-ALPH1')).not.toBeInTheDocument()
-    expect(screen.getByText('SWD-20261027-ALPH3')).toBeInTheDocument()
+    expect(await screen.findByText('SWD-20261027-ALPH3')).toBeInTheDocument()
 
     // Click All Orders to restore
     const allBtn = screen.getByRole('button', { name: /^total business orders /i })
     await user.click(allBtn)
 
-    expect(screen.getByText('SWD-20261027-ALPH1')).toBeInTheDocument()
-    expect(screen.getByText('SWD-20261027-ALPH3')).toBeInTheDocument()
+    expect(await screen.findByText('SWD-20261027-ALPH1')).toBeInTheDocument()
+    expect(await screen.findByText('SWD-20261027-ALPH3')).toBeInTheDocument()
   })
 
   it('filters orders by tracking number or parcel ID search query', async () => {
     const user = userEvent.setup()
-    const fetchMock = vi.fn(async () => {
-      return new Response(JSON.stringify({ data: { merchantDashboard: mockMerchantADashboardData } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
-    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => merchantProvider(input))
     vi.stubGlobal('fetch', fetchMock)
 
     const auth = authenticatedMerchant(merchantA)
@@ -305,25 +300,20 @@ describe('MerchantOrdersDashboardPage', () => {
     await user.type(searchInput, 'ALPH2')
 
     expect(screen.queryByText('SWD-20261027-ALPH1')).not.toBeInTheDocument()
-    expect(screen.getByText('SWD-20261027-ALPH2')).toBeInTheDocument()
+    expect(await screen.findByText('SWD-20261027-ALPH2')).toBeInTheDocument()
     expect(screen.queryByText('SWD-20261027-ALPH3')).not.toBeInTheDocument()
 
     // Clear search
     const clearBtn = screen.getByRole('button', { name: /clear search query/i })
     await user.click(clearBtn)
 
-    expect(screen.getByText('SWD-20261027-ALPH1')).toBeInTheDocument()
-    expect(screen.getByText('SWD-20261027-ALPH2')).toBeInTheDocument()
+    expect(await screen.findByText('SWD-20261027-ALPH1')).toBeInTheDocument()
+    expect(await screen.findByText('SWD-20261027-ALPH2')).toBeInTheDocument()
   })
 
   it('renders empty state when search produces no matching orders with working reset button', async () => {
     const user = userEvent.setup()
-    const fetchMock = vi.fn(async () => {
-      return new Response(JSON.stringify({ data: { merchantDashboard: mockMerchantADashboardData } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
-    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => merchantProvider(input))
     vi.stubGlobal('fetch', fetchMock)
 
     const auth = authenticatedMerchant(merchantA)
@@ -368,41 +358,26 @@ describe('MerchantOrdersDashboardPage', () => {
 
   it('recovers automatically after one transient provider failure', async () => {
     let attempt = 0
-    const fetchMock = vi.fn(async () => {
-      attempt++
-      if (attempt === 1) {
-        return new Response(JSON.stringify({ error: 'Service Unavailable' }), { status: 503 })
-      }
-      return new Response(JSON.stringify({ data: { merchantDashboard: mockMerchantADashboardData } }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/graphql') && ++attempt === 1) return new Response(null, { status: 503 })
+      return merchantProvider(input)
     })
     vi.stubGlobal('fetch', fetchMock)
-
-    const auth = authenticatedMerchant(merchantA)
-    renderOrdersDashboard(auth)
-
+    renderOrdersDashboard(authenticatedMerchant())
     expect(await screen.findByText('SWD-20261027-ALPH1')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('proves tenant isolation across two merchants with immediate cache clearing', async () => {
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, options?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
       const headers = options?.headers as Record<string, string>
       const authHeader = headers?.Authorization || headers?.authorization || ''
 
       if (authHeader.includes('token-merchant-alpha')) {
-        return new Response(JSON.stringify({ data: { merchantDashboard: mockMerchantADashboardData } }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        return merchantProvider(input, mockMerchantADashboardData)
       }
       if (authHeader.includes('token-merchant-beta')) {
-        return new Response(JSON.stringify({ data: { merchantDashboard: mockMerchantBDashboardData } }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        return merchantProvider(input, mockMerchantBDashboardData)
       }
       return new Response(null, { status: 403 })
     })
@@ -433,73 +408,46 @@ describe('MerchantOrdersDashboardPage', () => {
     expect(screen.queryByText(/Alpha Wholesale Ltd/i)).not.toBeInTheDocument()
   })
 
-  it('automatically loads orders on landing without requiring manual button click and keeps summary cards and search in sync', async () => {
-    const businessDashboard: MerchantDashboardData = {
-      merchantId: 'm-alpha-1111-2222',
-      businessName: 'Alpha Wholesale Ltd',
-      status: 'APPROVED',
-      totalOrdersCount: 1,
-      activeOrdersCount: 0,
-      deliveredOrdersCount: 1,
-      failedOrdersCount: 0,
-      recentOrders: [],
-    }
-
-    const mockParcelsResponse = {
-      items: [
-        {
-          parcelId: 'parcel-auto-1', merchantId: mockMerchantADashboardData.merchantId,
-          trackingNumber: 'SWD-20261114-AUTO1',
-          currentStatus: 'DELIVERED',
-          weightKg: 5.0,
-          amountMinorUnits: 140250,
-          currency: 'LKR',
-          createdAt: '2026-11-14T06:55:21Z',
-          updatedAt: '2026-11-14T07:15:00Z',
-        },
-      ],
-      currentPage: 0,
-      pageSize: 100,
-      totalElements: 1,
-      totalPages: 1,
-      hasNext: false,
-      hasPrevious: false,
-    }
-
-    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
-      const urlStr = url.toString()
-      if (urlStr.includes('/graphql')) {
-        return new Response(JSON.stringify({ data: { merchantDashboard: businessDashboard } }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      if (urlStr.includes('/api/v1/parcels')) {
-        return new Response(JSON.stringify(mockParcelsResponse), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      return new Response(null, { status: 404 })
-    })
+  it('reaches a later business page and exports only the orders visible there', async () => {
+    const sample = mockMerchantADashboardData.recentOrders[0]!
+    const orders = Array.from({length: 11}, (_, index) => ({
+      ...sample, parcelId: `merchant-parcel-${index + 1}`,
+      trackingNumber: `SWD-20261114-PAGE${index + 1}`,
+    }))
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => merchantProvider(input,
+      { ...mockMerchantADashboardData, totalOrdersCount: orders.length, recentOrders: [] }, orders))
     vi.stubGlobal('fetch', fetchMock)
 
-    const auth = authenticatedMerchant(merchantA)
-    renderOrdersDashboard(auth)
-
-    // Package appears automatically without clicking "Load all orders"
-    expect(await screen.findByText('SWD-20261114-AUTO1')).toBeInTheDocument()
-
-    // Summary cards reflect the loaded order
-    expect(within(screen.getByRole('button', { name: /^total business orders /i })).getByText('1')).toBeInTheDocument()
-    expect(within(screen.getByRole('button', { name: /^delivered/i })).getByText('1')).toBeInTheDocument()
-
-    // Status line shows all orders loaded
-    expect(screen.getByText(/1 of 1 orders.*full history/i)).toBeInTheDocument()
-
-    // Search bar works immediately on auto-loaded orders
-    const searchInput = screen.getByRole('searchbox', { name: /search orders/i })
-    await userEvent.setup().type(searchInput, 'AUTO1')
-    expect(screen.getByText('SWD-20261114-AUTO1')).toBeInTheDocument()
+    const createObjectURL = URL.createObjectURL
+    const revokeObjectURL = URL.revokeObjectURL
+    const captureCsv = vi.fn<(blob: Blob) => string>(() => 'blob:orders-page')
+    URL.createObjectURL = captureCsv
+    URL.revokeObjectURL = vi.fn()
+    const clickLink = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      const user = userEvent.setup()
+      renderOrdersDashboard(authenticatedMerchant())
+      expect(await screen.findByText('SWD-20261114-PAGE10')).toBeInTheDocument()
+      expect(screen.queryByText('SWD-20261114-PAGE11')).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Next page' }))
+      expect(await screen.findByText('SWD-20261114-PAGE11')).toBeInTheDocument()
+      expect(screen.queryByText('SWD-20261114-PAGE10')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
+      await user.click(screen.getByRole('button', { name: 'Export page CSV' }))
+      const blob = captureCsv.mock.calls[0]?.[0]
+      expect(blob).toBeDefined()
+      const content = await new Promise<string>(resolve => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.readAsText(blob!)
+      })
+      expect(content).toContain('SWD-20261114-PAGE11')
+      expect(content).not.toContain('SWD-20261114-PAGE10')
+      expect(fetchMock.mock.calls.filter(([input]) => String(input).includes('/merchant/parcels?'))).toHaveLength(2)
+    } finally {
+      URL.createObjectURL = createObjectURL
+      URL.revokeObjectURL = revokeObjectURL
+      clickLink.mockRestore()
+    }
   })
 })
