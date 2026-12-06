@@ -133,15 +133,32 @@ MAPPINGS=(
   "keycloak-postgres-0:keycloak:keycloak_db:keycloak_db${TARGET_SUFFIX}:keycloak_role"
 )
 
+# Check the whole set before creating any database. CREATE DATABASE also refuses an existing name
+# if another run provisions it after this preflight.
+for entry in "${MAPPINGS[@]}"; do
+  IFS=':' read -r pod user live_db iso_db check_table <<< "${entry}"
+  if [[ ! -s "${BACKUP_DIR}/${live_db}.dump" ]]; then
+    echo "FATAL: The archive for '${live_db}' is missing or empty." >&2
+    exit 1
+  fi
+
+  if ! TARGET_COUNT="$(kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
+    psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    -c "SELECT count(*) FROM pg_catalog.pg_database WHERE datname = '${iso_db}';")"; then
+    echo "FATAL: Could not verify availability of '${iso_db}'." >&2
+    exit 1
+  fi
+  if [[ "${TARGET_COUNT}" != "0" ]]; then
+    echo "FATAL: Target '${iso_db}' is occupied or could not be verified. Choose an unused suffix." >&2
+    exit 1
+  fi
+done
+
 for entry in "${MAPPINGS[@]}"; do
   IFS=':' read -r pod user live_db iso_db check_table <<< "${entry}"
   DUMP_FILE="${BACKUP_DIR}/${live_db}.dump"
 
   echo "Provisioning isolated database '${iso_db}' on '${pod}'..."
-  # Clean old drill database if exists (strictly isolated name!)
-  kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
-    psql -X -v ON_ERROR_STOP=1 -U postgres -c "DROP DATABASE IF EXISTS \"${iso_db}\";" >/dev/null
-
   kubectl --context "${CONTEXT_NAME}" exec -n "${DATA_NAMESPACE}" "${pod}" -- \
     psql -X -v ON_ERROR_STOP=1 -U postgres -c "CREATE DATABASE \"${iso_db}\" OWNER \"${user}\";" >/dev/null
 
