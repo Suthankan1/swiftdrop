@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../../auth/context'
 import type { AuthSnapshot, SwiftDropRole } from '../../auth/contracts'
 import { ButtonLink } from '../ui/ButtonLink'
@@ -55,6 +55,7 @@ function useActiveIndicator(dependencyKey: string) {
 function MainNavigation({ inert }: { inert: boolean }) {
   const auth = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
@@ -232,7 +233,7 @@ function MainNavigation({ inert }: { inert: boolean }) {
                 onClick={() => {
                   setMenuOpen(false)
                   setSwitcherOpen(false)
-                  void auth.logout()
+                  void navigate('/logout')
                 }}
               >
                 Sign out

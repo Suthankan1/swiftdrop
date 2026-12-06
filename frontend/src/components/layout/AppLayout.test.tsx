@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { AuthContextValue } from '../../auth/context'
 import type { AuthSnapshot, SwiftDropRole } from '../../auth/contracts'
+import { LogoutPage } from '../../auth/AuthPages'
 import { anonymousAuth, TestProviders } from '../../test/authFixture'
 import { AppLayout } from './AppLayout'
 import {
@@ -42,6 +43,7 @@ function renderShell(auth: AuthContextValue, initialPath = '/') {
             <Route path="dispatcher" element={<div>Dispatcher Workspace Page</div>} />
             <Route path="admin" element={<div>Admin Workspace Page</div>} />
             <Route path="login" element={<div>Login Page</div>} />
+            <Route path="logout" element={<LogoutPage />} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -216,7 +218,7 @@ describe('Phase 1 — Role-Aware Global Navigation & Workspace Switcher', () => 
     expect(switcher).toHaveFocus()
   })
 
-  it('13. Global sign-out control immediately delegates to auth.logout', async () => {
+  it('13. Global sign-out opens the status page and delegates to auth.logout', async () => {
     const user = userEvent.setup()
     const logoutMock = vi.fn(async () => {})
     renderShell(createAuth(['CUSTOMER'], 'authenticated', logoutMock))
@@ -224,6 +226,7 @@ describe('Phase 1 — Role-Aware Global Navigation & Workspace Switcher', () => 
     const signOutBtn = screen.getByRole('button', { name: 'Sign out' })
     await user.click(signOutBtn)
 
+    expect(screen.getByRole('heading', { name: 'Signing out' })).toBeInTheDocument()
     expect(logoutMock).toHaveBeenCalledOnce()
   })
 
