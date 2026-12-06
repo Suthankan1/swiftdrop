@@ -29,6 +29,18 @@ public interface ParcelRepository extends JpaRepository<Parcel, UUID> {
 
     Page<Parcel> findByMerchantIdOrSenderSubOrderByCreatedAtDesc(UUID merchantId, String senderSub, Pageable pageable);
 
+    Page<Parcel> findBySenderSubAndStatusIn(String senderSub, List<ParcelStatus> statuses, Pageable pageable);
+
+    Page<Parcel> findByStatusIn(List<ParcelStatus> statuses, Pageable pageable);
+
+    @Query("""
+            SELECT p FROM Parcel p
+            WHERE (p.merchantId = :merchantId OR p.senderSub = :senderSub)
+                AND p.status IN :statuses
+            """)
+    Page<Parcel> findByMerchantOrSenderAndStatuses(
+            UUID merchantId, String senderSub, List<ParcelStatus> statuses, Pageable pageable);
+
     List<Parcel> findByStatus(ParcelStatus status);
 
     boolean existsByTrackingNumber(String trackingNumber);

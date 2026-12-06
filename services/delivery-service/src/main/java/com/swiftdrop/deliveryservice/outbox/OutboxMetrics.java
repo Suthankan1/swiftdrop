@@ -39,6 +39,7 @@ public class OutboxMetrics {
 
     private final Counter successCounter;
     private final Counter failureCounter;
+    private final Counter staleClaimCounter;
 
     private final AtomicLong cachedPending = new AtomicLong(0);
     private final AtomicLong cachedFailed = new AtomicLong(0);
@@ -68,6 +69,10 @@ public class OutboxMetrics {
                 .tag("outcome", "failure")
                 .register(registry);
 
+        this.staleClaimCounter = Counter.builder("swiftdrop.outbox.claim.stale")
+                .description("Expired or superseded outbox claims skipped by the relay")
+                .register(registry);
+
         Gauge.builder("swiftdrop.outbox.pending", this, OutboxMetrics::getPendingCount)
                 .description("Current backlog of outbox events in PENDING status")
                 .register(registry);
@@ -94,6 +99,10 @@ public class OutboxMetrics {
         }
         // Force refresh cache after state changes
         refreshSamplingIfNecessary(true);
+    }
+
+    public void recordStaleClaim() {
+        staleClaimCounter.increment();
     }
 
     public double getPendingCount() {

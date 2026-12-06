@@ -2,6 +2,7 @@ import { getApiGatewayUrl } from '../../../config/env'
 import type {
   BookParcelRequest,
   CustomerDeliveriesPage,
+  CustomerDeliveryStatusGroup,
   CustomerDeliverySummary,
   PaginationParams,
   ParcelDetailResponse,
@@ -175,7 +176,8 @@ export function isCustomerDeliveriesPage(value: unknown): value is CustomerDeliv
     typeof value.currentPage === 'number' &&
     typeof value.pageSize === 'number' &&
     typeof value.hasNext === 'boolean' &&
-    typeof value.hasPrevious === 'boolean'
+    typeof value.hasPrevious === 'boolean' &&
+    (value.statusGroup === undefined || value.statusGroup === 'ACTIVE' || value.statusGroup === 'COMPLETED')
   )
 }
 
@@ -495,7 +497,7 @@ export function createDeliveryApi({
      * Respects server pagination parameters (page, size).
      */
     async getCustomerDeliveries(
-      params: PaginationParams = {},
+      params: PaginationParams & { statusGroup?: CustomerDeliveryStatusGroup } = {},
       signal?: AbortSignal,
     ): Promise<CustomerDeliveriesPage> {
       const token = await resolveAuthToken()
@@ -507,6 +509,7 @@ export function createDeliveryApi({
         size: size.toString(),
       })
 
+      if (params.statusGroup) queryParams.set('statusGroup', params.statusGroup)
       const url = `${normalizedGateway}/api/v1/parcels?${queryParams.toString()}`
 
       let response: Response
@@ -548,6 +551,9 @@ export function createDeliveryApi({
 
       // Handle standard paginated structure
       if (isCustomerDeliveriesPage(payload)) {
+        if (payload.statusGroup !== undefined && payload.statusGroup !== params.statusGroup) {
+          throw new DeliveryError('invalid-response', 'Delivery history was returned for a different status group.')
+        }
         return payload
       }
 
