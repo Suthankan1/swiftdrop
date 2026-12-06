@@ -345,6 +345,8 @@ satisfy full production release acceptance. Team budget sign-off is required.
 ================================================================================
 ```
 
+Supply the independently verified common checkpoint in the timestamp log. When the backup script copies the capture start into the manifest checkpoint field, the measurement helper leaves RPO unmeasured until the operator supplies the verified time. The helper reports RTO after application readiness and business verification are recorded. It rejects timestamps without a timezone and timelines that run backward.
+
 ---
 
 ## 19. Downstream P09A Independent Verification
