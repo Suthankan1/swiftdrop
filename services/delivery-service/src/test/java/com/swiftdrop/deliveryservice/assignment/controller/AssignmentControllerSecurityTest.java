@@ -40,6 +40,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import com.swiftdrop.deliveryservice.query.dto.PagedResponse;
 import java.util.List;
 import java.util.UUID;
 
@@ -47,6 +48,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -567,5 +569,29 @@ class AssignmentControllerSecurityTest {
                 .andExpect(jsonPath("status").value(409))
                 .andExpect(jsonPath("code").value("COURIER_CAPACITY_REACHED"))
                 .andExpect(jsonPath("detail").value("Courier capacity reached. Please select another available courier."));
+    }
+
+    @Test
+    void workloadRequiresDispatcherOrAdminAtDelivery() throws Exception {
+        String path = "/api/v1/assignments/workload?courierSub=courier-fixture";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        String courier = createTestToken(issuerUrl, "swiftdrop-api", "courier-fixture",
+                List.of("COURIER"), null, null, trustedRsaKey);
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + courier))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(deliveryAssignmentService);
+    }
+
+    @Test
+    void dispatcherWorkloadReceivesScopeAndPagination() throws Exception {
+        when(deliveryAssignmentService.listCourierWorkload(eq("courier-fixture"), eq(true), eq(1), eq(10), any()))
+                .thenReturn(new PagedResponse<>(List.of(), 1, 10, 0, 0, false, true));
+        String dispatcher = createTestToken(issuerUrl, "swiftdrop-api", "dispatcher-fixture",
+                List.of("DISPATCHER"), null, null, trustedRsaKey);
+        mvc.perform(get("/api/v1/assignments/workload?courierSub=courier-fixture&page=1&size=10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + dispatcher))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentPage").value(1))
+                .andExpect(jsonPath("$.items.length()").value(0));
     }
 }

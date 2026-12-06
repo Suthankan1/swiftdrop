@@ -28,12 +28,10 @@ This test suite implements independent application-level consistency assertions 
 - Produces structured JSON and markdown evidence reports.
 
 ### Mode B — Operator-Checkpoint Verification (`--mode operator-checkpoint`)
-- Evaluates live restored databases provided by `@Suthankan1`.
-- Enforces strict safety rules:
-  * Targets **must** have the `_drill_recovery` suffix (`accounts_db_drill_recovery`, `pricing_db_drill_recovery`, `delivery_db_drill_recovery`, `communications_db_drill_recovery`, `keycloak_db_drill_recovery`).
-  * Enforces read-only sessions (`SET TRANSACTION READ ONLY`).
-  * Never modifies, drops, or truncates operational data.
-  * If targets or prerequisites are unconfirmed, fails closed with `BLOCKED — OPERATOR CHECKPOINT NOT VERIFIED` (exit code 2).
+- Records operator checkpoint readiness. The live database query adapter is pending.
+- Missing targets or an unexecuted checkpoint produce `BLOCKED` (exit code 2), even when the supplied target names look like drill targets.
+- Rejected target values are omitted from evidence because connection strings may contain credentials.
+- A passing recovery result requires actual read-only queries against isolated restored databases. The local fixture result is independent.
 
 ---
 

@@ -4,6 +4,7 @@ import com.swiftdrop.deliveryservice.assignment.dto.AssignCourierRequest;
 import com.swiftdrop.deliveryservice.assignment.dto.AssignmentAuditResponse;
 import com.swiftdrop.deliveryservice.assignment.dto.AssignmentResponse;
 import com.swiftdrop.deliveryservice.assignment.dto.CloseAssignmentRequest;
+import com.swiftdrop.deliveryservice.assignment.dto.CourierWorkloadItem;
 import com.swiftdrop.deliveryservice.assignment.dto.ReassignCourierRequest;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentAccessDeniedException;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentConflictException;
@@ -21,12 +22,16 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -306,6 +311,30 @@ public class DeliveryAssignmentService implements CourierAssignmentContract {
         return PagedResponse.of(page.map(a -> new AssignmentResponse(
                 a.getAssignmentId(), a.getParcelId(), a.getCourierSub(), a.isActive(), a.getAssignedAt(),
                 a.getAssignedBy(), null, a.getEndedAt(), null)));
+    }
+
+    /** Read an authorized page for one courier and fetch its parcel summaries in one batch. */
+    @Transactional(readOnly = true)
+    public PagedResponse<CourierWorkloadItem> listCourierWorkload(
+            String courierSub, boolean activeOnly, int page, int size, Collection<String> roles) {
+        authorizeDispatcher(roles);
+        String target = courierSub == null ? "" : courierSub.strip();
+        if (target.isEmpty() || target.length() > 64 || page < 0 || size < 1 || size > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Provide a courier subject of 1–64 characters, a nonnegative page and a size of 1–100.");
+        }
+
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "assignedAt", "assignmentId"));
+        Page<DeliveryAssignment> assignments = activeOnly
+                ? assignmentRepository.findByCourierSubAndActiveTrueOrderByAssignedAtDesc(target, pageable)
+                : assignmentRepository.findByCourierSubOrderByAssignedAtDesc(target, pageable);
+        Map<UUID, Parcel> parcels = new HashMap<>();
+        if (!assignments.isEmpty()) {
+            List<UUID> parcelIds = assignments.stream().map(DeliveryAssignment::getParcelId).distinct().toList();
+            parcelRepository.findAllById(parcelIds).forEach(parcel -> parcels.put(parcel.getParcelId(), parcel));
+        }
+        return PagedResponse.of(assignments.map(assignment ->
+                CourierWorkloadItem.from(assignment, parcels.get(assignment.getParcelId()))));
     }
 
     // --- Initial Assignment Command Implementation (Issue #24) ---

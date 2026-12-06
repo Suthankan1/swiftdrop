@@ -5,11 +5,13 @@ import com.swiftdrop.deliveryservice.assignment.dto.AssignCourierRequest;
 import com.swiftdrop.deliveryservice.assignment.dto.AssignmentAuditResponse;
 import com.swiftdrop.deliveryservice.assignment.dto.AssignmentResponse;
 import com.swiftdrop.deliveryservice.assignment.dto.CloseAssignmentRequest;
+import com.swiftdrop.deliveryservice.assignment.dto.CourierWorkloadItem;
 import com.swiftdrop.deliveryservice.assignment.dto.ReassignCourierRequest;
 import com.swiftdrop.deliveryservice.assignment.exception.AssignmentConflictException;
 import com.swiftdrop.deliveryservice.query.dto.PagedResponse;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -272,6 +274,17 @@ public class AssignmentController {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.BAD_REQUEST, parameter + " must be an ISO-8601 instant.");
         }
+    }
+
+    @GetMapping("/workload")
+    public ResponseEntity<PagedResponse<CourierWorkloadItem>> listCourierWorkload(
+            @RequestParam String courierSub,
+            @RequestParam(defaultValue = "true") boolean activeOnly,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            Authentication authentication) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(assignmentService.listCourierWorkload(courierSub, activeOnly, page, size, extractRoles(authentication)));
     }
 
     @GetMapping

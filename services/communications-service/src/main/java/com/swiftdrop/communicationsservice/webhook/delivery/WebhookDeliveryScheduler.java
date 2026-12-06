@@ -95,8 +95,8 @@ public class WebhookDeliveryScheduler {
 
             try {
                 // Safely lease due job using atomic database query
-                boolean claimed = executionService.tryClaimDelivery(delivery.getDeliveryId(), leaseCutoff);
-                if (!claimed) {
+                var leaseToken = executionService.tryClaimDelivery(delivery.getDeliveryId(), leaseCutoff);
+                if (leaseToken.isEmpty()) {
                     log.debug("Delivery job already claimed by concurrent worker or no longer due [deliveryId={}]",
                             delivery.getDeliveryId());
                     continue;
@@ -106,7 +106,7 @@ public class WebhookDeliveryScheduler {
                         delivery.getDeliveryId(), delivery.getAttemptCount());
 
                 // Execute outbound HTTP dispatch and persist outcome
-                executionService.executeDelivery(delivery);
+                executionService.executeClaimedDelivery(delivery, leaseToken.orElseThrow());
                 executedCount++;
 
             } catch (Exception ex) {

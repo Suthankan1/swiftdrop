@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { AuthContext, type AuthContextValue } from './context'
@@ -512,8 +513,8 @@ describe('AuthPages - Browser Recovery & In-Memory Routing', () => {
   // =========================================================================
 
   describe('LogoutPage', () => {
-    it('executes logout and provides link to return to sign-in', async () => {
-      const logoutMock = vi.fn().mockResolvedValue(undefined)
+    it('starts logout without reporting completion before local state is cleared', async () => {
+      const logoutMock = vi.fn(() => new Promise<void>(() => {}))
       const auth = createMockAuthContext({ logout: logoutMock })
 
       render(
@@ -524,9 +525,30 @@ describe('AuthPages - Browser Recovery & In-Memory Routing', () => {
         </AuthContext.Provider>
       )
 
-      expect(screen.getByText('Signed out')).toBeInTheDocument()
-      expect(screen.getByRole('link', { name: 'Return to sign-in' })).toHaveAttribute('href', '/login')
+      expect(screen.getByRole('heading', { name: 'Signing out' })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Return to sign-in' })).not.toBeInTheDocument()
       await waitFor(() => expect(logoutMock).toHaveBeenCalledOnce())
+    })
+
+    it('distinguishes local sign-out from provider handoff and offers an explicit retry on failure', async () => {
+      const user = userEvent.setup()
+      const logout = vi.fn(async () => {})
+      const view = (logoutStage: 'provider-pending' | 'provider-unavailable') => (
+        <AuthContext.Provider value={createMockAuthContext({ logout, logoutStage })}>
+          <MemoryRouter initialEntries={['/logout']}><LogoutPage /></MemoryRouter>
+        </AuthContext.Provider>
+      )
+      const { rerender } = render(view('provider-pending'))
+      expect(screen.getByRole('heading', { name: 'Signed out locally' })).toBeInTheDocument()
+      expect(screen.getByText(/waiting for the identity provider/i)).toBeInTheDocument()
+      expect(logout).not.toHaveBeenCalled()
+
+      rerender(view('provider-unavailable'))
+      expect(screen.getByRole('alert')).toHaveTextContent('Provider sign-out needs a retry')
+      expect(screen.getByRole('link', { name: 'Return to sign-in' })).toHaveAttribute('href', '/login')
+      expect(logout).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: 'Retry provider sign-out' }))
+      expect(logout).toHaveBeenCalledOnce()
     })
   })
 })

@@ -5,6 +5,7 @@ import com.swiftdrop.communicationsservice.webhook.WebhookAttemptRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDelivery;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryStatus;
+import com.swiftdrop.communicationsservice.webhook.WebhookEventSnapshot;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -60,6 +61,7 @@ public class TerminalFailureVisibilityService {
                 .filter(d -> d.getStatus() == WebhookDeliveryStatus.FAILED || d.getStatus() == WebhookDeliveryStatus.EXHAUSTED)
                 .map(d -> {
                     Optional<WebhookAttempt> latestAttempt = attemptRepository.findTopByDeliveryIdOrderByAttemptedAtDesc(d.getDeliveryId());
+                    boolean needsRecovery = WebhookEventSnapshot.needsRecovery(d);
                     return new WebhookFailureEvidence(
                             d.getDeliveryId(),
                             d.getEventId(),
@@ -68,9 +70,10 @@ public class TerminalFailureVisibilityService {
                             d.getMerchantId(),
                             d.getStatus(),
                             d.getAttemptCount() != null ? d.getAttemptCount() : 0,
-                            latestAttempt.map(WebhookAttempt::getAttemptedAt).orElse(d.getUpdatedAt()),
+                            latestAttempt.map(WebhookAttempt::getAttemptedAt).orElse(needsRecovery ? null : d.getUpdatedAt()),
                             latestAttempt.map(WebhookAttempt::getHttpStatusCode).orElse(null),
-                            latestAttempt.map(WebhookAttempt::getErrorSummary).orElse("Terminal failure without attempt record")
+                            needsRecovery ? WebhookEventSnapshot.RECOVERY_REASON
+                                    : latestAttempt.map(WebhookAttempt::getErrorSummary).orElse("Terminal failure without attempt record")
                     );
                 });
     }

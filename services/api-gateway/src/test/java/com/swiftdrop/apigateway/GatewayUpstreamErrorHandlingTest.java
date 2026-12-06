@@ -19,6 +19,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.cloud.gateway.route.RouteLocator;
+import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -45,6 +50,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   - Zero leakage of internal service URLs, ports, IPs, or stack traces
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(GatewayUpstreamErrorHandlingTest.UnavailableRoute.class)
 public class GatewayUpstreamErrorHandlingTest {
 
     private static MockWebServer authServer;
@@ -53,6 +59,15 @@ public class GatewayUpstreamErrorHandlingTest {
 
     private static RSAKey trustedRsaKey;
     private static String issuerUrl;
+
+    @TestConfiguration
+    static class UnavailableRoute {
+        @Bean
+        RouteLocator profileConnectionFailure(RouteLocatorBuilder builder) {
+            return builder.routes().route("test-unavailable-profile", route -> route.order(-100)
+                    .path("/api/v1/users/me").uri("http://127.0.0.1:54998")).build();
+        }
+    }
 
     @LocalServerPort
     private int port;
@@ -86,6 +101,10 @@ public class GatewayUpstreamErrorHandlingTest {
         authServer.setDispatcher(new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
+                if ("/api/v1/users/me/access".equals(request.getPath())) {
+                    return new MockResponse().setHeader("Content-Type", "application/json")
+                            .setBody("{\"disabled\":false}");
+                }
                 if ("/realms/swiftdrop/protocol/openid-connect/certs".equals(request.getPath())) {
                     JWKSet jwkSet = new JWKSet(trustedRsaKey.toPublicJWK());
                     return new MockResponse()
@@ -118,8 +137,7 @@ public class GatewayUpstreamErrorHandlingTest {
         registry.add("swiftdrop.jwt.jwk-set-uri", () -> authServer.url("/realms/swiftdrop/protocol/openid-connect/certs").toString());
         registry.add("swiftdrop.jwt.issuer-uri", () -> issuerUrl);
         registry.add("swiftdrop.jwt.audience", () -> "swiftdrop-api");
-        // Point accounts service to an unreachable closed port to test connection refusal
-        registry.add("ACCOUNTS_SERVICE_URL", () -> "http://127.0.0.1:54998");
+        registry.add("ACCOUNTS_SERVICE_URL", () -> authServer.url("/").toString());
         registry.add("PRICING_SERVICE_URL", () -> pricingServer.url("").toString().replaceAll("/$", ""));
         registry.add("DELIVERY_SERVICE_URL", () -> deliveryServer.url("").toString().replaceAll("/$", ""));
         // Shorten response-timeout for fast timeout testing
@@ -287,7 +305,7 @@ public class GatewayUpstreamErrorHandlingTest {
     void downstreamConnectionFailure_Returns503WithoutLeakingDetails() throws Exception {
         String token = createToken("user-1", List.of("CUSTOMER"));
 
-        // ACCOUNTS_SERVICE_URL points to closed port 54998
+        // The profile route points to a closed port after the access check succeeds.
         webTestClient.get()
                 .uri("/api/v1/users/me")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)

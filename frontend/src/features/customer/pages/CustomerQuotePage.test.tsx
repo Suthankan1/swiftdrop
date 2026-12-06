@@ -155,7 +155,7 @@ describe('CustomerQuotePage & Booking Workflow (Issue #118)', () => {
       </TestProviders>,
     )
 
-    expect(screen.getByRole('heading', { name: /send a parcel/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /send a parcel/i })).toBeInTheDocument()
     expect(screen.getByLabelText(/pickup zone/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/dropoff zone/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/physical weight/i)).toHaveValue(2.5)

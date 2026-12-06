@@ -2,6 +2,8 @@ package com.swiftdrop.deliveryservice.query.controller;
 
 import com.swiftdrop.deliveryservice.query.dto.PagedResponse;
 import com.swiftdrop.deliveryservice.query.dto.ParcelDetailResponse;
+import com.swiftdrop.deliveryservice.query.dto.ParcelListResponse;
+import com.swiftdrop.deliveryservice.query.dto.ParcelStatusGroup;
 import com.swiftdrop.deliveryservice.query.dto.ParcelStatusHistoryResponse;
 import com.swiftdrop.deliveryservice.query.service.DefaultParcelQueryService;
 import org.springframework.data.domain.PageRequest;
@@ -75,17 +77,18 @@ public class ParcelQueryController {
      * Lists parcels authorized for the calling actor (Customer or Merchant).
      */
     @GetMapping
-    public ResponseEntity<PagedResponse<ParcelDetailResponse>> listParcels(
+    public ResponseEntity<ParcelListResponse> listParcels(
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
+            @RequestParam(name = "statusGroup", required = false) ParcelStatusGroup statusGroup,
             Authentication authentication) {
 
         Jwt jwt = extractJwt(authentication);
-        PagedResponse<ParcelDetailResponse> response = queryService.listParcelsForCaller(
-                jwt,
-                PageRequest.of(page, size)
-        );
-        return ResponseEntity.ok(response);
+        PageRequest pageable = PageRequest.of(page, size);
+        PagedResponse<ParcelDetailResponse> response = statusGroup == null
+                ? queryService.listParcelsForCaller(jwt, pageable)
+                : queryService.listParcelsForCaller(jwt, pageable, statusGroup);
+        return ResponseEntity.ok(new ParcelListResponse(response, statusGroup));
     }
 
     private Jwt extractJwt(Authentication authentication) {
