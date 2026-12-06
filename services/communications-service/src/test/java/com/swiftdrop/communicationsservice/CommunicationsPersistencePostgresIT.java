@@ -33,8 +33,8 @@ import com.swiftdrop.communicationsservice.webhook.validation.WebhookEventFilter
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.flywaydb.core.Flyway;
-import org.hibernate.SessionFactory;
-import org.hibernate.stat.Statistics;
+import org.hibernate.Session;
+import org.hibernate.SessionEventListener;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -56,6 +56,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.springframework.dao.DataIntegrityViolationException;
 
@@ -511,45 +512,45 @@ class CommunicationsPersistencePostgresIT {
                 mock(WebhookDestinationValidator.class), mock(WebhookEventFilterValidator.class),
                 mock(WebhookSigningSecretService.class), accounts);
 
-        Statistics statistics = entityManager.getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
-        boolean alreadyEnabled = statistics.isStatisticsEnabled();
-        statistics.setStatisticsEnabled(true);
-        try {
-            long baseline = statistics.getPrepareStatementCount();
-            WebhookDeliveryLogListResponse single = history.listDeliveries(caller, subscriptionId, 0, 1);
-            assertThat(statistics.getPrepareStatementCount() - baseline).isEqualTo(4);
+        // Count statements on this test's Hibernate Session so background scheduler polls do not skew the total.
+        AtomicInteger preparedStatements = new AtomicInteger();
+        entityManager.unwrap(Session.class).addEventListeners(new SessionEventListener() {
+            @Override
+            public void jdbcPrepareStatementStart() {
+                preparedStatements.incrementAndGet();
+            }
+        });
 
-            entityManager.clear();
-            baseline = statistics.getPrepareStatementCount();
-            WebhookDeliveryLogListResponse full = history.listDeliveries(caller, subscriptionId, 0, 100);
-            assertThat(statistics.getPrepareStatementCount() - baseline).isEqualTo(4);
+        WebhookDeliveryLogListResponse single = history.listDeliveries(caller, subscriptionId, 0, 1);
+        assertThat(preparedStatements.getAndSet(0)).isEqualTo(4);
 
-            assertThat(single.totalElements()).isEqualTo(101);
-            assertThat(full.totalElements()).isEqualTo(101);
-            assertThat(full.deliveries()).hasSize(100);
-            assertThat(single.deliveries()).containsExactly(full.deliveries().getFirst());
-            WebhookDeliveryItem attempted = full.deliveries().getFirst();
-            assertThat(attempted.deliveryId()).isEqualTo(newest.getDeliveryId());
-            assertThat(attempted.createdAt()).isEqualTo(newest.getCreatedAt());
-            assertThat(attempted.latestAttemptAt()).isEqualTo(latestTime);
-            assertThat(attempted.lastAttemptAt()).isEqualTo(latestTime);
-            assertThat(attempted.lastHttpStatusCode()).isEqualTo(502);
-            assertThat(attempted.lastResponseTimeMs()).isEqualTo(17);
-            assertThat(attempted.errorSummary()).isEqualTo("latest");
+        entityManager.clear();
+        WebhookDeliveryLogListResponse full = history.listDeliveries(caller, subscriptionId, 0, 100);
+        assertThat(preparedStatements.getAndSet(0)).isEqualTo(4);
 
-            assertThat(full.deliveries().subList(1, 100)).allSatisfy(queued -> {
-                assertThat(queued.latestAttemptAt()).isNull();
-                assertThat(queued.lastAttemptAt()).isEqualTo(queued.createdAt());
-                assertThat(queued.lastHttpStatusCode()).isNull();
-            });
-            assertThat(history.listDeliveries(caller, subscriptionId, 1, 100).deliveries())
-                    .singleElement().satisfies(item -> {
-                        assertThat(item.deliveryId()).isEqualTo(jobs.getFirst().getDeliveryId());
-                        assertThat(item.lastHttpStatusCode()).isEqualTo(202);
-                    });
-        } finally {
-            statistics.setStatisticsEnabled(alreadyEnabled);
-        }
+        assertThat(single.totalElements()).isEqualTo(101);
+        assertThat(full.totalElements()).isEqualTo(101);
+        assertThat(full.deliveries()).hasSize(100);
+        assertThat(single.deliveries()).containsExactly(full.deliveries().getFirst());
+        WebhookDeliveryItem attempted = full.deliveries().getFirst();
+        assertThat(attempted.deliveryId()).isEqualTo(newest.getDeliveryId());
+        assertThat(attempted.createdAt()).isEqualTo(newest.getCreatedAt());
+        assertThat(attempted.latestAttemptAt()).isEqualTo(latestTime);
+        assertThat(attempted.lastAttemptAt()).isEqualTo(latestTime);
+        assertThat(attempted.lastHttpStatusCode()).isEqualTo(502);
+        assertThat(attempted.lastResponseTimeMs()).isEqualTo(17);
+        assertThat(attempted.errorSummary()).isEqualTo("latest");
+
+        assertThat(full.deliveries().subList(1, 100)).allSatisfy(queued -> {
+            assertThat(queued.latestAttemptAt()).isNull();
+            assertThat(queued.lastAttemptAt()).isEqualTo(queued.createdAt());
+            assertThat(queued.lastHttpStatusCode()).isNull();
+        });
+        assertThat(history.listDeliveries(caller, subscriptionId, 1, 100).deliveries())
+                .singleElement().satisfies(item -> {
+                    assertThat(item.deliveryId()).isEqualTo(jobs.getFirst().getDeliveryId());
+                    assertThat(item.lastHttpStatusCode()).isEqualTo(202);
+                });
     }
 
     @Test
