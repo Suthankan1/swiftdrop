@@ -14,6 +14,15 @@ interface WebhookDeliveryLogsModalProps {
   fetchDeliveries: (subscriptionId: string, signal?: AbortSignal) => Promise<WebhookDeliveryLogListResponse>
 }
 
+function lastAttemptLabel(item: WebhookDeliveryItem) {
+  // Older responses substitute the job creation time when no attempt exists.
+  if (item.attemptCount === 0) return 'Not attempted'
+  const attempt = new Date(item.lastAttemptAt)
+  return Number.isNaN(attempt.getTime())
+    ? item.lastAttemptAt
+    : attempt.toLocaleString('en-GB', { timeZone: 'UTC' })
+}
+
 export function WebhookDeliveryLogsModal({
   subscription,
   onClose,
@@ -154,7 +163,6 @@ export function WebhookDeliveryLogsModal({
               </thead>
               <tbody>
                 {deliveries.map((item) => {
-                  const attemptDate = new Date(item.lastAttemptAt)
                   return (
                     <tr key={item.deliveryId}>
                       <td>
@@ -175,11 +183,7 @@ export function WebhookDeliveryLogsModal({
                           <span className="muted">—</span>
                         )}
                       </td>
-                      <td>
-                        {Number.isNaN(attemptDate.getTime())
-                          ? item.lastAttemptAt
-                          : attemptDate.toLocaleString('en-GB', { timeZone: 'UTC' })}
-                      </td>
+                      <td>{lastAttemptLabel(item)}</td>
                       <td>
                         {item.errorSummary ? (
                           <span className="log-error-text">{item.errorSummary}</span>
@@ -197,7 +201,7 @@ export function WebhookDeliveryLogsModal({
 
         <div className="logs-security-footer">
           <p className="muted">
-            <em>Privacy Note:</em> Response contents are private. The log shows the outcome of each delivery attempt.
+            <em>Privacy Note:</em> Response contents are private. The log shows queued jobs and the latest delivery outcome.
           </p>
           <Button variant="secondary" onClick={onClose}>
             Close

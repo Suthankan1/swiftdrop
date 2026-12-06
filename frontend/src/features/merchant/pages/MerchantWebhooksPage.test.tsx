@@ -251,11 +251,11 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
     expect(await screen.findByText('https://warehouse.swiftdrop-partner.lk/api/webhooks')).toBeInTheDocument()
   })
 
-  it('opens delivery logs modal and displays attempt history', async () => {
+  it('distinguishes queued jobs from real attempts in delivery logs', async () => {
     const user = userEvent.setup()
 
     const mockDeliveries = {
-      totalElements: 1,
+      totalElements: 2,
       deliveries: [
         {
           deliveryId: 'deliv-test-01',
@@ -267,6 +267,14 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
           lastHttpStatusCode: 200,
           lastResponseTimeMs: 145,
           errorSummary: null,
+        },
+        {
+          deliveryId: 'deliv-test-02',
+          eventId: 'evt-test-02',
+          parcelId: 'parcel-test-02',
+          status: 'PENDING',
+          attemptCount: 0,
+          lastAttemptAt: '2026-10-24T00:11:00Z',
         },
       ],
     }
@@ -294,6 +302,9 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
     expect(screen.getByText('SUCCESS')).toBeInTheDocument()
     expect(screen.getByText('145 ms')).toBeInTheDocument()
     expect(screen.getByText('200')).toBeInTheDocument()
+    expect(screen.getByText('24/10/2026, 00:10:00')).toBeInTheDocument()
+    expect(screen.getByText('Not attempted')).toBeInTheDocument()
+    expect(screen.queryByText('24/10/2026, 00:11:00')).not.toBeInTheDocument()
     expect(screen.getByText(/response contents are private/i)).toBeInTheDocument()
 
     // Close dialog
