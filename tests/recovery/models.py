@@ -89,8 +89,8 @@ class RecoveryMetadata:
     test_branch_sha: str = "UNKNOWN"
     backup_set_id: str = "backup-drill-20261028-1145"
     snapshot_cutoff: str = "2026-10-28T05:00:00Z"
-    observed_rpo_seconds: int = 300
-    observed_rto_seconds: int = 240
+    observed_rpo_seconds: Optional[int] = 300
+    observed_rto_seconds: Optional[int] = 240
     budget_approval_status: str = "NOT APPROVED (Pending ADR)"
     image_digests: Dict[str, str] = field(default_factory=dict)
     restored_databases: List[str] = field(default_factory=lambda: [
