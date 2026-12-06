@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Run the customer/courier journey fixtures and report only executed checks."""
+"""Run customer/courier journey checks and report the actual execution mode."""
 
 import argparse
+from io import StringIO
 import json
+import os
 from pathlib import Path
 import re
 import sys
 import time
 import unittest
 
-from test_customer_courier_journey import DiagnosticScrubber, TestCustomerCourierE2EJourneys
+if __package__:
+    from .test_customer_courier_journey import DiagnosticScrubber, TestCustomerCourierE2EJourneys
+else:
+    from test_customer_courier_journey import DiagnosticScrubber, TestCustomerCourierE2EJourneys
 
+
+LIVE_CHECKS = frozenset({"test_full_delivery_journey", "test_access_rules_hold_on_the_real_stack"})
+LIVE_CHECKPOINTS = frozenset({"actor_setup", "parcel_lifecycle", "route_authorization", "identity_cleanup"})
 
 REPORT_FILE = Path(__file__).resolve().parent / "reports" / "customer_courier_e2e_results.json"
 
@@ -32,6 +40,65 @@ def write_report(report: dict) -> None:
     print(f"Saved journey report to {REPORT_FILE}")
 
 
+def load_live_case():
+    if __package__:
+        from .live.test_live_journeys import LiveJourneys
+    else:
+        from live.test_live_journeys import LiveJourneys
+
+    return LiveJourneys
+
+
+def run_live_suite(report: dict) -> int:
+    if os.environ.get("SWIFTDROP_LIVE_E2E") != "1":
+        report["reason"] = "Set SWIFTDROP_LIVE_E2E=1 for an authorized disposable local stack."
+        print(report["reason"], file=sys.stderr)
+        write_report(report)
+        return 1
+
+    test_case = load_live_case()
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(test_case)
+    started = time.monotonic()
+    # Live failures may contain response details. Publish only check identifiers and outcomes.
+    result = unittest.TextTestRunner(stream=StringIO(), resultclass=JourneyResult).run(suite)
+    checkpoints = getattr(test_case, "checkpoints", set())
+    setup_passed = "actor_setup" in checkpoints
+    passed = (
+        result.wasSuccessful()
+        and not result.skipped
+        and LIVE_CHECKS.issubset(result.passed_checks)
+        and LIVE_CHECKPOINTS.issubset(checkpoints)
+    )
+    outcome = "BLOCKED"
+    if passed:
+        outcome = "PASSED"
+    elif setup_passed and (result.failures or result.errors):
+        outcome = "FAILED"
+
+    report.update(
+        executionMode="LIVE_SERVICES",
+        serviceStatus=getattr(test_case, "service_status", {}),
+        setupStatus="PASSED" if setup_passed else "FAILED",
+        totalTests=result.testsRun,
+        failures=len(result.failures),
+        errors=len(result.errors),
+        skippedTests=len(result.skipped),
+        durationSec=round(time.monotonic() - started, 3),
+        passed=passed,
+        outcome=outcome,
+        passedChecks=result.passed_checks,
+        checkpoints=sorted(checkpoints),
+        failedChecks=[test.id() for test, _ in result.failures],
+        errorChecks=[test.id() for test, _ in result.errors],
+        skippedChecks=[test.id() for test, _ in result.skipped],
+        missingChecks=sorted(LIVE_CHECKS.difference(result.passed_checks)),
+        missingCheckpoints=sorted(LIVE_CHECKPOINTS.difference(checkpoints)),
+    )
+    print(f"Live journey {report['outcome'].lower()}. Tests executed: {result.testsRun}.")
+    write_report(report)
+    return 0 if passed else 1
+
+
 def run_e2e_suite(strict_live: bool = False) -> int:
     report = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -41,6 +108,7 @@ def run_e2e_suite(strict_live: bool = False) -> int:
         "requestedMode": "LIVE_SERVICES" if strict_live else "STANDALONE_HARNESS",
         "executionMode": "NOT_EXECUTED",
         "serviceStatus": {},
+        "setupStatus": "NOT_EXECUTED",
         "totalTests": 0,
         "failures": 0,
         "errors": 0,
@@ -49,14 +117,11 @@ def run_e2e_suite(strict_live: bool = False) -> int:
         "passed": False,
         "outcome": "BLOCKED",
         "passedChecks": [],
+        "checkpoints": [],
         "criteriaVerified": [],
     }
     if strict_live:
-        reason = "Strict live execution is unavailable through this runner."
-        report["reason"] = reason
-        print(reason, file=sys.stderr)
-        write_report(report)
-        return 1
+        return run_live_suite(report)
 
     print("Running in-process customer/courier journey fixtures.")
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestCustomerCourierE2EJourneys)

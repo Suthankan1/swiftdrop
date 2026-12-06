@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import run_customer_courier_e2e as runner
+if __package__:
+    from . import run_customer_courier_e2e as runner
+else:
+    import run_customer_courier_e2e as runner
 
 
 class TestJourneyRunnerModes(unittest.TestCase):
@@ -15,6 +18,7 @@ class TestJourneyRunnerModes(unittest.TestCase):
             report_file = Path(directory) / "report.json"
             with (
                 patch.object(runner, "REPORT_FILE", report_file),
+                patch.dict(runner.os.environ, {"SWIFTDROP_LIVE_E2E": "0"}),
                 patch.object(runner.unittest.defaultTestLoader, "loadTestsFromTestCase", return_value=suite),
                 redirect_stdout(StringIO()),
                 redirect_stderr(StringIO()),

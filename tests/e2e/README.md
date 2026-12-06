@@ -45,8 +45,8 @@ python3 -m unittest discover tests/e2e
 # Run the in-process fixtures and write their JSON report
 python3 tests/e2e/run_customer_courier_e2e.py
 
-# Run the separate live suite against an authorized disposable local stack
-SWIFTDROP_LIVE_E2E=1 python3 -m pytest tests/e2e/live/test_live_journeys.py -q
+# Require the actual HTTP journey against an authorized disposable local stack
+SWIFTDROP_LIVE_E2E=1 python3 tests/e2e/run_customer_courier_e2e.py --strict-live
 ```
 
 ### 2. Frontend React / Vitest Acceptance Journeys
@@ -59,6 +59,8 @@ npm test -- src/test/e2e/customerCourierJourneys.test.tsx --run
 ## Runtime Modes
 
 - **Standalone harness (default).** Runs in-process booking, assignment, lifecycle, authorization and tracking fixtures. The report records `STANDALONE_HARNESS` even if local services are listening. Successful fixture assertions are listed in `passedChecks` and their criteria carry a fixture label.
-- **Live HTTP suite (explicit opt-in).** The existing live suite uses the gateway on port 8080 and Keycloak on port 8090. A standard local profile also exposes Accounts on 8081, Pricing on 8082 and Delivery on 8083. Run the live suite only against a disposable stack with synthetic data. Check that required cases executed and were not skipped.
+- **Live HTTP suite (explicit opt-in).** The existing live suite uses the gateway on port 8080 and Keycloak on port 8090. A standard local profile also exposes Accounts on 8081, Pricing on 8082 and Delivery on 8083. Use the disposable local profile. The suite provisions synthetic identities, restores the frontend client grant setting and retires the test identities. Keep any business fixtures inside that disposable profile.
 
-The runner preserves the report path and summary counters. It adds the requested mode, outcome, skip count and names of successful checks. `--strict-live` currently returns a nonzero status and records `NOT_EXECUTED` without running fixtures. A listener on a local port never establishes a live journey result.
+The strict runner returns success only after both named live tests execute and pass with zero skips and the report records the setup, parcel lifecycle, authorization and identity cleanup checkpoints. Missing opt-in, unavailable dependencies, skipped setup, zero tests or missing checkpoints return a nonzero exit. Inspect `requestedMode`, `executionMode`, `outcome`, `setupStatus`, `missingChecks` and `missingCheckpoints` in the report. A blocked or failed live run does not fall back to the fixture suite.
+
+Live HTTP coverage here includes role-bound setup, booking, assignment, guarded transitions, proof, public tracking, receipt, history and route authorization. Browser SSE, broker receipt and provider logout have separate verification.
