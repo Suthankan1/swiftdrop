@@ -261,6 +261,7 @@ function AssistantConversation({
     [assistantApi, getAccessToken, isCurrentSession],
   )
   const [mode, setMode] = useState<AssistantMode>('checking')
+  const [geminiAvailable, setGeminiAvailable] = useState(false)
   const [isOpen, setIsOpen] = useState(initialOpen)
   const [input, setInput] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
@@ -326,7 +327,11 @@ function AssistantConversation({
     if (!isOpen || mode !== 'checking') return
     const controller = new AbortController()
     api.status(controller.signal)
-      .then((result) => { if (!controller.signal.aborted) setMode(result.enabled ? 'ai' : 'keyword') })
+      .then((result) => {
+        if (controller.signal.aborted) return
+        setGeminiAvailable(result.enabled && result.provider === 'gemini')
+        setMode('keyword')
+      })
       .catch(() => { if (!controller.signal.aborted) setMode('keyword') })
     return () => controller.abort()
   }, [api, isOpen, mode])
@@ -373,7 +378,8 @@ function AssistantConversation({
             return
           }
           // Not configured or unreachable: answer this question with keyword mode instead of failing.
-          if (error instanceof AssistantApiError && error.kind === 'not-configured') setMode('keyword')
+          if (error instanceof AssistantApiError && error.kind === 'not-configured') setGeminiAvailable(false)
+          setMode('keyword')
           const fallback = await processQuery(query, request.signal)
           if (canApply()) {
             setMessages((prev) => [...prev, { ...fallback, text: `(AI unavailable, using keyword mode) ${fallback.text}` }])
@@ -386,9 +392,19 @@ function AssistantConversation({
     } catch {
       if (canApply()) setMessages((prev) => [...prev, createErrorMessage()])
     } finally {
-      pendingQuestion.current = null
-      if (canApply()) setIsProcessing(false)
+      if (pendingQuestion.current === request) {
+        pendingQuestion.current = null
+        if (canApply()) setIsProcessing(false)
+      }
     }
+  }
+
+  function switchAssistantMode() {
+    pendingQuestion.current?.abort()
+    pendingQuestion.current = null
+    setIsProcessing(false)
+    setMessages(previous => previous.slice(0, 1))
+    setMode(mode === 'ai' ? 'keyword' : 'ai')
   }
 
   function handleFormSubmit(e: FormEvent) {
@@ -447,6 +463,18 @@ function AssistantConversation({
               ✕
             </Button>
           </div>
+
+          {geminiAvailable && (
+            <div className="ai-provider-disclosure">
+              <p id="assistant-provider-notice">
+                Gemini receives the prompts and replies from Gemini mode and summaries of any tracking, pricing or
+                recent parcel data it retrieves. SwiftDrop keyword help is available without Gemini.
+              </p>
+              <Button variant="secondary" size="sm" aria-describedby="assistant-provider-notice" onClick={switchAssistantMode}>
+                {mode === 'ai' ? 'Use keyword help' : 'Use Gemini'}
+              </Button>
+            </div>
+          )}
 
           {/* Chat message body */}
           <div className="ai-drawer-body" role="log" aria-live="polite">

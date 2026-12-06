@@ -2012,6 +2012,15 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
   color: var(--color-muted);
   margin: 2px 0 0;
 }
+.ai-provider-disclosure {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text);
+  font-size: 0.875rem;
+}
+
+.ai-provider-disclosure p { margin: 0 0 8px; }
+
 .ai-drawer-body {
   flex: 1;
   overflow-y: auto;

@@ -56,8 +56,7 @@ Put the key in `platform/compose/.env` (git-ignored) as `GEMINI_API_KEY=...` and
 
 ## Privacy
 
-User messages and the reduced tool results are sent to Google's Gemini API. Do not enable a production key
-without updating the privacy notice accordingly.
+The portal opens in SwiftDrop keyword mode. When the status endpoint reports Gemini, the drawer explains the data sent to Google before offering an explicit switch. A mode switch starts a new conversation, so keyword prompts and responses stay out of Gemini requests. Gemini mode sends its conversation and the reduced SwiftDrop tool results needed for the reply. The model key remains an operator decision.
 
 ## Tests
 
