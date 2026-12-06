@@ -1406,7 +1406,15 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
 }
 
 @media (max-width: 760px) {
-  .quote-workflow-grid { grid-template-columns: 1fr; gap: 20px; }
+  .quote-workflow-grid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .quote-workflow-grid > *,
+  .customer-quote-page .form-group,
+  .customer-quote-page .form-control { min-width: 0; }
+  .customer-quote-page :is(.form-group-grid, .dimensions-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .customer-quote-page .button { max-width: 100%; white-space: normal; }
+  .customer-quote-page .quote-card-header { flex-wrap: wrap; }
   .form-group-grid { grid-template-columns: 1fr; }
   .dimensions-grid { grid-template-columns: 1fr; }
   .confirmed-details-grid { grid-template-columns: 1fr; }
