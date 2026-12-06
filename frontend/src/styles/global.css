@@ -638,6 +638,14 @@ html:has(.merchant-workspace) { scrollbar-gutter: stable; }
 .customer-nav-tab:hover { color: var(--color-ink); }
 .customer-nav-tab.is-active { color: var(--color-teal); border-bottom-color: var(--color-teal); }
 
+.workspace-mobile-nav { display: none; }
+@media (max-width: 760px) {
+  .workspace-mobile-nav { display: block; margin-bottom: 18px; }
+  .workspace-mobile-nav .form-control { min-height: 44px; }
+  .merchant-workspace-tabs .workspace-mobile-nav { margin: 0; padding-block: 8px; }
+  .workspace-mobile-nav + :is(.merchant-sub-nav, .customer-sub-nav) { display: none; }
+}
+
 /* Customer Feedback Banner */
 .feedback-banner { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-radius: 6px; font-size: 13px; margin-bottom: 24px; font-weight: 500; }
 .feedback-banner.is-success { background: #d7eedd; color: #1b6338; border: 1px solid #b2ddbe; }

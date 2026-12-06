@@ -1,63 +1,53 @@
-import { NavLink, useInRouterContext } from 'react-router'
+import { matchPath, NavLink, useInRouterContext, useLocation } from 'react-router'
+import { WorkspaceSectionPicker } from '../../../components/layout/WorkspaceSectionPicker'
+
+const customerSections = [
+  { path: '/customer', label: 'Overview' },
+  { path: '/customer/quote', label: 'Send a parcel' },
+  { path: '/customer/active', label: 'Active Deliveries' },
+  { path: '/customer/completed', label: 'Finished deliveries' },
+  { path: '/customer/history', label: 'Delivery history' },
+] as const
+
+const navigationLabel = 'Customer space sections'
+
+function RoutedCustomerNav() {
+  const { pathname } = useLocation()
+  const currentSection = customerSections.find(section => matchPath(section.path, pathname))
+  const currentPage = !currentSection && matchPath('/customer/booking/confirmed/:parcelId', pathname)
+    ? { path: pathname, label: 'Booking confirmation' }
+    : undefined
+  const selected = currentPage
+    ? '/customer/quote'
+    : currentSection?.path ?? '/customer'
+
+  return (
+    <>
+      <WorkspaceSectionPicker label={navigationLabel} activePath={selected} sections={customerSections} currentPage={currentPage} />
+      <nav className="customer-sub-nav" aria-label={navigationLabel}>
+        {customerSections.map(section => (
+          <NavLink key={section.path} end={section.path === '/customer'} to={section.path}
+            className={({ isActive }) => `customer-nav-tab${isActive ? ' is-active' : ''}`}>
+            {section.label}
+          </NavLink>
+        ))}
+      </nav>
+    </>
+  )
+}
 
 export function CustomerNav() {
   const inRouter = useInRouterContext()
-
-  if (!inRouter) {
-    return (
-      <nav className="customer-sub-nav" aria-label="Customer space sections">
-        <a href="/customer" className="customer-nav-tab is-active">
-          Overview
-        </a>
-        <a href="/customer/quote" className="customer-nav-tab">
-          Send a parcel
-        </a>
-        <a href="/customer/active" className="customer-nav-tab">
-          Active Deliveries
-        </a>
-        <a href="/customer/completed" className="customer-nav-tab">
-          Finished deliveries
-        </a>
-        <a href="/customer/history" className="customer-nav-tab">
-          Delivery history
-        </a>
-      </nav>
-    )
-  }
+  if (inRouter) return <RoutedCustomerNav />
 
   return (
-    <nav className="customer-sub-nav" aria-label="Customer space sections">
-      <NavLink
-        end
-        to="/customer"
-        className={({ isActive }) => `customer-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        Overview
-      </NavLink>
-      <NavLink
-        to="/customer/quote"
-        className={({ isActive }) => `customer-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        Send a parcel
-      </NavLink>
-      <NavLink
-        to="/customer/active"
-        className={({ isActive }) => `customer-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        Active Deliveries
-      </NavLink>
-      <NavLink
-        to="/customer/completed"
-        className={({ isActive }) => `customer-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        Finished deliveries
-      </NavLink>
-      <NavLink
-        to="/customer/history"
-        className={({ isActive }) => `customer-nav-tab${isActive ? ' is-active' : ''}`}
-      >
-        Delivery history
-      </NavLink>
+    <nav className="customer-sub-nav" aria-label={navigationLabel}>
+      {customerSections.map(section => (
+        <a key={section.path} href={section.path}
+          className={section.path === '/customer' ? 'customer-nav-tab is-active' : 'customer-nav-tab'}>
+          {section.label}
+        </a>
+      ))}
     </nav>
   )
 }
