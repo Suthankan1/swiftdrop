@@ -112,6 +112,8 @@ else
   LIFECYCLE_TOPICS='parcel\.lifecycle\.v1(\.dlt)?'
 
   capture "Kafka topics" "${WORK_DIR}/topics" kafka_query kafka-topics.sh --list
+  capture "Kafka topic partitions" "${WORK_DIR}/topic-partitions" \
+    kafka_query kafka-topics.sh --describe --topic "${LIFECYCLE_TOPICS}"
   capture "Kafka earliest offsets" "${WORK_DIR}/earliest" \
     kafka_query kafka-get-offsets.sh --topic "${LIFECYCLE_TOPICS}" --time earliest
   capture "Kafka end offsets" "${WORK_DIR}/latest" \
@@ -150,6 +152,54 @@ def read_offsets(filename):
     return offsets
 
 
+def read_expected_partitions(expected_topics):
+    partition_counts = {}
+    described = set()
+    for row in (work / "topic-partitions").read_text(encoding="utf-8").splitlines():
+        if not row.strip():
+            continue
+        fields = {}
+        for segment in row.split("\t"):
+            item = segment.strip()
+            if not item:
+                continue
+            if ":" not in item:
+                raise ValueError("unexpected topic describe segment")
+            key, value = item.split(":", 1)
+            fields[key.strip()] = value.strip()
+        topic = fields.get("Topic")
+        if topic not in expected_topics:
+            raise ValueError("unexpected topic in describe output")
+        if "PartitionCount" in fields and "Partition" not in fields:
+            raw = fields["PartitionCount"]
+            if not raw.isascii() or not raw.isdecimal():
+                raise ValueError("invalid partition count")
+            count = int(raw)
+            if count <= 0 or topic in partition_counts:
+                raise ValueError("invalid or duplicate topic summary")
+            partition_counts[topic] = count
+        elif "Partition" in fields and "PartitionCount" not in fields:
+            raw = fields["Partition"]
+            if not raw.isascii() or not raw.isdecimal():
+                raise ValueError("invalid partition index")
+            partition = int(raw)
+            if partition < 0 or (topic, partition) in described:
+                raise ValueError("invalid or duplicate described partition")
+            described.add((topic, partition))
+        else:
+            raise ValueError("unexpected topic describe row")
+    if set(partition_counts) != expected_topics:
+        raise ValueError("incomplete topic describe summary")
+    expected = {
+        (topic, partition)
+        for topic, count in partition_counts.items()
+        for partition in range(count)
+    }
+    if described != expected:
+        raise ValueError("incomplete described partition inventory")
+    return expected
+
+
 def read_consumer_offsets(partitions):
     offsets = {}
     for row in (work / "consumers").read_text(encoding="utf-8").splitlines():
@@ -183,9 +233,11 @@ def read_counts(filename):
 
 try:
     topics = sorted(set((work / "topics").read_text(encoding="utf-8").splitlines()))
+    if lifecycle not in topics:
+        raise ValueError("missing lifecycle topic")
+    expected_partitions = read_expected_partitions(tracked_topics.intersection(topics))
     earliest, latest = read_offsets("earliest"), read_offsets("latest")
-    if (lifecycle not in topics or set(earliest) != set(latest)
-            or {topic for topic, _ in earliest} != tracked_topics.intersection(topics)
+    if (set(earliest) != expected_partitions or set(latest) != expected_partitions
             or any(start > latest[key] for key, start in earliest.items())):
         raise ValueError("incomplete or inconsistent lifecycle offsets")
     partitions = [

@@ -134,9 +134,30 @@ esac
             kubectl = root / "kubectl"
             kubectl.write_text("""#!/bin/sh
 case "$*" in
-    *"kafka-topics.sh"*) printf 'parcel.lifecycle.v1\\nparcel.lifecycle.v1.dlt\\n' ;;
-    *"kafka-get-offsets.sh"*"earliest"*) printf 'parcel.lifecycle.v1:0:1\\nparcel.lifecycle.v1.dlt:0:0\\n' ;;
-    *"kafka-get-offsets.sh"*"latest"*) printf 'parcel.lifecycle.v1:0:4\\nparcel.lifecycle.v1.dlt:0:0\\n' ;;
+    *"kafka-topics.sh"*"--list"*) printf 'parcel.lifecycle.v1\\nparcel.lifecycle.v1.dlt\\n' ;;
+    *"kafka-topics.sh"*"--describe"*)
+        for topic in parcel.lifecycle.v1 parcel.lifecycle.v1.dlt; do
+            printf 'Topic: %s\\tTopicId: id-%s\\tPartitionCount: 3\\tReplicationFactor: 1\\tConfigs: \\n' "$topic" "$topic"
+            for partition in 0 1 2; do
+                printf '\\tTopic: %s\\tPartition: %s\\tLeader: 1\\tReplicas: 1\\tIsr: 1\\tElr: \\tLastKnownElr: \\n' "$topic" "$partition"
+            done
+        done ;;
+    *"kafka-get-offsets.sh"*"earliest"*)
+        printf 'parcel.lifecycle.v1:0:1\\nparcel.lifecycle.v1:1:0\\nparcel.lifecycle.v1:2:0\\n'
+        printf 'parcel.lifecycle.v1.dlt:0:0\\nparcel.lifecycle.v1.dlt:1:0\\n'
+        if [ "$CHECKPOINT_CONTROL" = missing_partition ]; then
+            echo "Skip getting offsets for topic-partition parcel.lifecycle.v1.dlt-2" >&2
+        else
+            printf 'parcel.lifecycle.v1.dlt:2:0\\n'
+        fi ;;
+    *"kafka-get-offsets.sh"*"latest"*)
+        printf 'parcel.lifecycle.v1:0:4\\nparcel.lifecycle.v1:1:0\\nparcel.lifecycle.v1:2:0\\n'
+        printf 'parcel.lifecycle.v1.dlt:0:0\\nparcel.lifecycle.v1.dlt:1:0\\n'
+        if [ "$CHECKPOINT_CONTROL" = missing_partition ]; then
+            echo "Skip getting offsets for topic-partition parcel.lifecycle.v1.dlt-2" >&2
+        else
+            printf 'parcel.lifecycle.v1.dlt:2:0\\n'
+        fi ;;
     *"kafka-consumer-groups.sh"*)
         if [ "$CHECKPOINT_CONTROL" = malformed ]; then
             printf 'Error: broker query was not executed\\n'
@@ -163,6 +184,7 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             original = record.read_text(encoding="utf-8")
             evidence = json.loads(original)
+            self.assertEqual(len(evidence["kafka_partition_offsets"]), 6)
             self.assertEqual(evidence["kafka_partition_offsets"][0], {
                 "topic": "parcel.lifecycle.v1", "partition": 0, "earliest_offset": 1, "end_offset": 4,
             })
@@ -173,13 +195,14 @@ esac
             self.assertEqual(evidence["communications_inbox"]["durable_webhook_deliveries"], 1)
             self.assertNotIn("diagnostics-private", original)
             self.assertEqual(record.stat().st_mode & 0o777, 0o600)
-            for control in ("error", "malformed"):
+            for control in ("error", "malformed", "missing_partition"):
                 with self.subTest(control=control):
                     result = subprocess.run(command, env={**env, "CHECKPOINT_CONTROL": control},
                                             capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("No checkpoint was recorded", result.stderr)
                     self.assertNotIn("synthetic private database diagnostic", result.stderr)
+                    self.assertNotIn("Skip getting offsets", result.stderr)
                     self.assertEqual(record.read_text(encoding="utf-8"), original)
 
     def test_kafka_checkpoint_rejects_missing_fixture_without_querying_a_cluster(self):
