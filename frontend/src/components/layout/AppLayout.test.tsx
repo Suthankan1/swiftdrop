@@ -52,6 +52,26 @@ function renderShell(auth: AuthContextValue, initialPath = '/') {
 }
 
 describe('Phase 1 — Role-Aware Global Navigation & Workspace Switcher', () => {
+  it('opens the optional assistant through the shell and restores the launcher on close', async () => {
+    const user = userEvent.setup()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ enabled: false }))
+    try {
+      renderShell(anonymousAuth)
+      expect(fetch).not.toHaveBeenCalled()
+      expect(screen.queryByRole('dialog', { name: 'SwiftDrop Help Assistant' })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Open Help Assistant' }))
+      expect(await screen.findByRole('dialog', { name: 'SwiftDrop Help Assistant' })).toBeInTheDocument()
+      expect(fetch).toHaveBeenCalledOnce()
+
+      await user.keyboard('{Escape}')
+      expect(screen.queryByRole('dialog', { name: 'SwiftDrop Help Assistant' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Open Help Assistant' })).toHaveFocus()
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
   it('1. Enforces strict central role priority order', () => {
     expect(ROLE_PRIORITY).toEqual([
       'ADMIN',

@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '../../auth/context'
 import type { AuthSnapshot, SwiftDropRole } from '../../auth/contracts'
 import { ButtonLink } from '../ui/ButtonLink'
-import { AiDeliveryAssistant } from '../../features/ai/AiDeliveryAssistant'
+import { OnDemandAssistant } from './OnDemandAssistant'
 import {
   determineActiveWorkspace,
   getAuthorizedWorkspaces,
@@ -328,7 +328,7 @@ export function AppLayout() {
       <MainNavigation inert={assistantModal} />
       <main id="main-content" className="app-main-content" tabIndex={-1} inert={assistantModal}><Outlet /></main>
       <SiteFooter inert={assistantModal} />
-      <AiDeliveryAssistant onModalChange={setAssistantModal} />
+      <OnDemandAssistant onModalChange={setAssistantModal} />
     </div>
   )
 }
