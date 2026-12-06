@@ -3,6 +3,8 @@ Tests for recovery verification runner safety, execution modes, and secret sanit
 Validates Mode A/B separation, target safety guards, and fail-closed reporting.
 """
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import tempfile
 import unittest
@@ -61,6 +63,30 @@ class TestRecoverySafetyAndModes(unittest.TestCase):
         )
         self.assertEqual(exit_code, 1)
         self.assertEqual(report.overall_status, VerificationStatus.FAIL)
+
+    def test_mode_b_blocks_when_names_pass_but_live_checks_never_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            output = Path(td) / "report.json"
+            runner = RecoveryVerificationRunner(mode="operator-checkpoint", output_json=str(output))
+            exit_code, report = runner.run_mode_b_operator_checkpoint(
+                "accounts_db_drill_recovery", "pricing_db_drill_recovery", "delivery_db_drill_recovery",
+                "communications_db_drill_recovery", "keycloak_db_drill_recovery",
+            )
+            self.assertEqual(exit_code, 2)
+            self.assertEqual(report.overall_status, VerificationStatus.BLOCKED)
+            self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["overall_status"], "BLOCKED")
+            self.assertIn("Live restored database consistency checks", report.unverified_items)
+
+    def test_mode_b_does_not_print_rejected_connection_values(self):
+        runner = RecoveryVerificationRunner(mode="operator-checkpoint")
+        with redirect_stdout(StringIO()) as console:
+            exit_code, _ = runner.run_mode_b_operator_checkpoint(
+                "postgres://fixture:synthetic-secret@localhost/accounts_db",
+                "pricing_db_drill_recovery", "delivery_db_drill_recovery",
+                "communications_db_drill_recovery", "keycloak_db_drill_recovery",
+            )
+        self.assertEqual(exit_code, 1)
+        self.assertNotIn("synthetic-secret", console.getvalue())
 
     def test_sanitization_never_leaks_secrets(self):
         """Security test: verifies that passwords, tokens, and secret keys are never included in evidence."""
