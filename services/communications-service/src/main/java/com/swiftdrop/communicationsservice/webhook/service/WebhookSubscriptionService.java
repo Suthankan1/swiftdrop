@@ -36,9 +36,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Service managing webhook subscription lifecycle, destination validation, and HMAC signing secret generation.
@@ -216,8 +219,15 @@ public class WebhookSubscriptionService {
                 .findBySubscriptionIdOrderByCreatedAtDesc(subscriptionId, pageable);
         long totalElements = deliveryRepository.countBySubscriptionId(subscriptionId);
 
+        if (deliveries.isEmpty()) {
+            return new WebhookDeliveryLogListResponse(totalElements, List.of());
+        }
+
+        List<UUID> deliveryIds = deliveries.stream().map(WebhookDelivery::getDeliveryId).toList();
+        Map<UUID, WebhookAttempt> attempts = attemptRepository.findLatestByDeliveryIds(deliveryIds).stream()
+                .collect(Collectors.toMap(WebhookAttempt::getDeliveryId, Function.identity()));
         List<WebhookDeliveryItem> items = deliveries.stream()
-                .map(this::toDeliveryItem)
+                .map(delivery -> toDeliveryItem(delivery, Optional.ofNullable(attempts.get(delivery.getDeliveryId()))))
                 .toList();
 
         return new WebhookDeliveryLogListResponse(totalElements, items);
@@ -389,7 +399,9 @@ public class WebhookSubscriptionService {
         log.info("Authorized webhook delivery replay scheduled [deliveryId={}, subscriptionId={}, actorSub={}, actorRole={}, reason={}]",
                 deliveryId, subscriptionId, callerSub, actorRole, reason.trim());
 
-        return toDeliveryItem(savedDelivery);
+        Optional<WebhookAttempt> latestAttempt = attemptRepository
+                .findLatestByDeliveryIds(List.of(savedDelivery.getDeliveryId())).stream().findFirst();
+        return toDeliveryItem(savedDelivery, latestAttempt);
     }
 
     private WebhookSubscriptionResponse toResponse(WebhookSubscription sub) {
@@ -403,12 +415,10 @@ public class WebhookSubscriptionService {
         );
     }
 
-    private WebhookDeliveryItem toDeliveryItem(WebhookDelivery delivery) {
-        Optional<WebhookAttempt> latestAttempt = attemptRepository
-                .findTopByDeliveryIdOrderByAttemptedAtDesc(delivery.getDeliveryId());
-
-        Instant lastAttemptAt = latestAttempt.map(WebhookAttempt::getAttemptedAt)
-                .orElse(delivery.getCreatedAt());
+    private WebhookDeliveryItem toDeliveryItem(WebhookDelivery delivery, Optional<WebhookAttempt> latestAttempt) {
+        Instant createdAt = delivery.getCreatedAt();
+        Instant latestAttemptAt = latestAttempt.map(WebhookAttempt::getAttemptedAt).orElse(null);
+        Instant lastAttemptAt = latestAttemptAt == null ? createdAt : latestAttemptAt;
         Integer lastHttpStatusCode = latestAttempt.map(WebhookAttempt::getHttpStatusCode).orElse(null);
         Integer lastResponseTimeMs = latestAttempt.map(WebhookAttempt::getResponseTimeMs).orElse(null);
         String errorSummary = latestAttempt.map(WebhookAttempt::getErrorSummary).orElse(null);
@@ -420,6 +430,8 @@ public class WebhookSubscriptionService {
                 delivery.getStatus() != null ? delivery.getStatus().name() : "PENDING",
                 delivery.getAttemptCount() != null ? delivery.getAttemptCount() : 0,
                 lastAttemptAt,
+                createdAt,
+                latestAttemptAt,
                 lastHttpStatusCode,
                 lastResponseTimeMs,
                 errorSummary

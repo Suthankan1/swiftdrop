@@ -1,5 +1,7 @@
 package com.swiftdrop.communicationsservice;
 
+import com.swiftdrop.communicationsservice.client.AccountsMerchantEligibilityClient;
+import com.swiftdrop.communicationsservice.client.ApprovedMerchantTenant;
 import com.swiftdrop.communicationsservice.inbox.ConsumedEvent;
 import com.swiftdrop.communicationsservice.inbox.ConsumedEventId;
 import com.swiftdrop.communicationsservice.inbox.ConsumedEventRepository;
@@ -22,7 +24,17 @@ import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryRepository;
 import com.swiftdrop.communicationsservice.webhook.WebhookDeliveryStatus;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscription;
 import com.swiftdrop.communicationsservice.webhook.WebhookSubscriptionRepository;
+import com.swiftdrop.communicationsservice.webhook.dto.WebhookDeliveryItem;
+import com.swiftdrop.communicationsservice.webhook.dto.WebhookDeliveryLogListResponse;
+import com.swiftdrop.communicationsservice.webhook.security.WebhookSigningSecretService;
+import com.swiftdrop.communicationsservice.webhook.service.WebhookSubscriptionService;
+import com.swiftdrop.communicationsservice.webhook.validation.WebhookDestinationValidator;
+import com.swiftdrop.communicationsservice.webhook.validation.WebhookEventFilterValidator;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.flywaydb.core.Flyway;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +44,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -39,6 +52,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,6 +61,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -103,6 +119,9 @@ class CommunicationsPersistencePostgresIT {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     @Test
     @DisplayName("A. Flyway applies V1, V2, V3, and V4 migrations cleanly on real PostgreSQL communications_db")
@@ -448,6 +467,89 @@ class CommunicationsPersistencePostgresIT {
         WebhookSubscription readback = webhookSubscriptionRepository.findById(subA.getSubscriptionId()).orElseThrow();
         assertThat(readback.getActive()).isFalse();
         assertThat(webhookDeliveryRepository.findById(deliveryId)).isPresent();
+    }
+
+    @Test
+    @Transactional
+    @DisplayName("Webhook history uses four reads for either page size and picks a consistent latest attempt")
+    void webhookHistoryBatchesLatestAttempts() {
+        UUID merchantId = UUID.randomUUID();
+        UUID subscriptionId = UUID.randomUUID();
+        String caller = "webhook-history-owner";
+        WebhookSubscription subscription = new WebhookSubscription(
+                subscriptionId, merchantId, "https://merchant.example.test/webhooks", "parcel.status.changed.v1", "test-ref");
+        webhookSubscriptionRepository.save(subscription);
+
+        Instant firstCreatedAt = Instant.parse("2026-10-24T00:00:00Z");
+        List<WebhookDelivery> jobs = new ArrayList<>();
+        for (int row = 0; row < 101; row++) {
+            WebhookDelivery job = new WebhookDelivery(UUID.randomUUID(), subscriptionId,
+                    UUID.randomUUID(), UUID.randomUUID(), merchantId, 1, "payload_sha256");
+            job.setCreatedAt(firstCreatedAt.plusSeconds(row));
+            jobs.add(job);
+        }
+        webhookDeliveryRepository.saveAll(jobs);
+
+        WebhookDelivery newest = jobs.getLast();
+        Instant latestTime = firstCreatedAt.plusSeconds(180);
+        UUID lowerAttemptId = UUID.fromString("00000000-0000-4000-8000-000000000001");
+        UUID higherAttemptId = UUID.fromString("00000000-0000-4000-8000-000000000002");
+        webhookAttemptRepository.saveAll(List.of(
+                new WebhookAttempt(UUID.randomUUID(), newest.getDeliveryId(), latestTime.minusSeconds(1), 429, 99, "earlier"),
+                new WebhookAttempt(higherAttemptId, newest.getDeliveryId(), latestTime, 502, 17, "latest"),
+                new WebhookAttempt(lowerAttemptId, newest.getDeliveryId(), latestTime, 200, 8, null),
+                new WebhookAttempt(UUID.randomUUID(), jobs.getFirst().getDeliveryId(), latestTime, 202, 19, "older job")
+        ));
+        entityManager.flush();
+        entityManager.clear();
+
+        AccountsMerchantEligibilityClient accounts = mock(AccountsMerchantEligibilityClient.class);
+        when(accounts.resolveApprovedMerchant(caller))
+                .thenReturn(new ApprovedMerchantTenant(merchantId, caller, "Fixture merchant", "APPROVED", true, true));
+        WebhookSubscriptionService history = new WebhookSubscriptionService(
+                webhookSubscriptionRepository, webhookDeliveryRepository, webhookAttemptRepository,
+                mock(WebhookDestinationValidator.class), mock(WebhookEventFilterValidator.class),
+                mock(WebhookSigningSecretService.class), accounts);
+
+        Statistics statistics = entityManager.getEntityManagerFactory().unwrap(SessionFactory.class).getStatistics();
+        boolean alreadyEnabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        try {
+            long baseline = statistics.getPrepareStatementCount();
+            WebhookDeliveryLogListResponse single = history.listDeliveries(caller, subscriptionId, 0, 1);
+            assertThat(statistics.getPrepareStatementCount() - baseline).isEqualTo(4);
+
+            entityManager.clear();
+            baseline = statistics.getPrepareStatementCount();
+            WebhookDeliveryLogListResponse full = history.listDeliveries(caller, subscriptionId, 0, 100);
+            assertThat(statistics.getPrepareStatementCount() - baseline).isEqualTo(4);
+
+            assertThat(single.totalElements()).isEqualTo(101);
+            assertThat(full.totalElements()).isEqualTo(101);
+            assertThat(full.deliveries()).hasSize(100);
+            assertThat(single.deliveries()).containsExactly(full.deliveries().getFirst());
+            WebhookDeliveryItem attempted = full.deliveries().getFirst();
+            assertThat(attempted.deliveryId()).isEqualTo(newest.getDeliveryId());
+            assertThat(attempted.createdAt()).isEqualTo(newest.getCreatedAt());
+            assertThat(attempted.latestAttemptAt()).isEqualTo(latestTime);
+            assertThat(attempted.lastAttemptAt()).isEqualTo(latestTime);
+            assertThat(attempted.lastHttpStatusCode()).isEqualTo(502);
+            assertThat(attempted.lastResponseTimeMs()).isEqualTo(17);
+            assertThat(attempted.errorSummary()).isEqualTo("latest");
+
+            assertThat(full.deliveries().subList(1, 100)).allSatisfy(queued -> {
+                assertThat(queued.latestAttemptAt()).isNull();
+                assertThat(queued.lastAttemptAt()).isEqualTo(queued.createdAt());
+                assertThat(queued.lastHttpStatusCode()).isNull();
+            });
+            assertThat(history.listDeliveries(caller, subscriptionId, 1, 100).deliveries())
+                    .singleElement().satisfies(item -> {
+                        assertThat(item.deliveryId()).isEqualTo(jobs.getFirst().getDeliveryId());
+                        assertThat(item.lastHttpStatusCode()).isEqualTo(202);
+                    });
+        } finally {
+            statistics.setStatisticsEnabled(alreadyEnabled);
+        }
     }
 
     @Test

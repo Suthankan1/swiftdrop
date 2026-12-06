@@ -16,10 +16,13 @@ interface WebhookDeliveryLogsModalProps {
 
 function lastAttemptLabel(item: WebhookDeliveryItem) {
   // Older responses substitute the job creation time when no attempt exists.
-  if (item.attemptCount === 0) return 'Not attempted'
-  const attempt = new Date(item.lastAttemptAt)
-  return Number.isNaN(attempt.getTime())
+  const timestamp = item.latestAttemptAt === undefined && item.attemptCount > 0
     ? item.lastAttemptAt
+    : item.latestAttemptAt
+  if (timestamp == null) return 'Not attempted'
+  const attempt = new Date(timestamp)
+  return Number.isNaN(attempt.getTime())
+    ? timestamp
     : attempt.toLocaleString('en-GB', { timeZone: 'UTC' })
 }
 

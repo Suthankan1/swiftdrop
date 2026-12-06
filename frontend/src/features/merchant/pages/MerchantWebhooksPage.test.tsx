@@ -255,7 +255,7 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
     const user = userEvent.setup()
 
     const mockDeliveries = {
-      totalElements: 2,
+      totalElements: 4,
       deliveries: [
         {
           deliveryId: 'deliv-test-01',
@@ -275,6 +275,26 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
           status: 'PENDING',
           attemptCount: 0,
           lastAttemptAt: '2026-10-24T00:11:00Z',
+        },
+        {
+          deliveryId: 'deliv-test-03',
+          eventId: 'evt-test-03',
+          parcelId: 'parcel-test-03',
+          status: 'PENDING',
+          attemptCount: 1,
+          lastAttemptAt: '2026-10-24T00:12:00Z',
+          createdAt: '2026-10-24T00:12:00Z',
+          latestAttemptAt: null,
+        },
+        {
+          deliveryId: 'deliv-test-04',
+          eventId: 'evt-test-04',
+          parcelId: 'parcel-test-04',
+          status: 'PROCESSING',
+          attemptCount: 0,
+          lastAttemptAt: '2026-10-24T00:13:00Z',
+          createdAt: '2026-10-24T00:13:00Z',
+          latestAttemptAt: '2026-10-24T00:14:00Z',
         },
       ],
     }
@@ -303,8 +323,11 @@ describe('Merchant Webhook Subscription UI (Issue #21)', () => {
     expect(screen.getByText('145 ms')).toBeInTheDocument()
     expect(screen.getByText('200')).toBeInTheDocument()
     expect(screen.getByText('24/10/2026, 00:10:00')).toBeInTheDocument()
-    expect(screen.getByText('Not attempted')).toBeInTheDocument()
+    expect(screen.getAllByText('Not attempted')).toHaveLength(2)
+    expect(screen.getByText('24/10/2026, 00:14:00')).toBeInTheDocument()
     expect(screen.queryByText('24/10/2026, 00:11:00')).not.toBeInTheDocument()
+    expect(screen.queryByText('24/10/2026, 00:12:00')).not.toBeInTheDocument()
+    expect(screen.queryByText('24/10/2026, 00:13:00')).not.toBeInTheDocument()
     expect(screen.getByText(/response contents are private/i)).toBeInTheDocument()
 
     // Close dialog

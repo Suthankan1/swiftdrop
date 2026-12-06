@@ -41,6 +41,8 @@ export interface WebhookDeliveryItem {
   status: WebhookDeliveryStatus
   attemptCount: number
   lastAttemptAt: string
+  createdAt?: string
+  latestAttemptAt?: string | null
   lastHttpStatusCode?: number
   lastResponseTimeMs?: number
   errorSummary?: string | null

@@ -171,7 +171,9 @@ function isWebhookDeliveryItem(value: unknown): boolean {
     typeof value.parcelId === 'string' &&
     typeof value.status === 'string' &&
     typeof value.attemptCount === 'number' &&
-    typeof value.lastAttemptAt === 'string'
+    typeof value.lastAttemptAt === 'string' &&
+    (value.createdAt === undefined || typeof value.createdAt === 'string') &&
+    (value.latestAttemptAt == null || typeof value.latestAttemptAt === 'string')
   )
 }
 
