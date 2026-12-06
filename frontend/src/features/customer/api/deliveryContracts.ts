@@ -104,7 +104,10 @@ export interface PaginationParams {
   size?: number
 }
 
+export type CustomerDeliveryStatusGroup = 'ACTIVE' | 'COMPLETED'
+
 export interface CustomerDeliveriesPage {
+  statusGroup?: CustomerDeliveryStatusGroup
   items: CustomerDeliverySummary[]
   totalElements: number
   totalPages: number
