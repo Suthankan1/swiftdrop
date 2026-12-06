@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class WebhookSubscriptionServiceTest {
@@ -219,8 +220,8 @@ class WebhookSubscriptionServiceTest {
         when(deliveryRepository.findBySubscriptionIdOrderByCreatedAtDesc(eq(subscriptionId), any(Pageable.class)))
                 .thenReturn(List.of(delivery));
         when(deliveryRepository.countBySubscriptionId(subscriptionId)).thenReturn(1L);
-        when(attemptRepository.findTopByDeliveryIdOrderByAttemptedAtDesc(deliveryId))
-                .thenReturn(Optional.of(attempt));
+        when(attemptRepository.findLatestByDeliveryIds(List.of(deliveryId)))
+                .thenReturn(List.of(attempt));
 
         WebhookDeliveryLogListResponse logResponse = service.listDeliveries(callerSub, subscriptionId, 0, 20);
 
@@ -230,6 +231,38 @@ class WebhookSubscriptionServiceTest {
         assertThat(logResponse.deliveries().get(0).status()).isEqualTo("SUCCESS");
         assertThat(logResponse.deliveries().get(0).lastHttpStatusCode()).isEqualTo(200);
         assertThat(logResponse.deliveries().get(0).lastResponseTimeMs()).isEqualTo(150);
+        assertThat(logResponse.deliveries().get(0).createdAt()).isEqualTo(delivery.getCreatedAt());
+        assertThat(logResponse.deliveries().get(0).latestAttemptAt()).isEqualTo(attempt.getAttemptedAt());
+        assertThat(logResponse.deliveries().get(0).lastAttemptAt()).isEqualTo(attempt.getAttemptedAt());
+    }
+
+    @Test
+    void emptyDeliveryPagePreservesTotalAndSkipsAttemptLookup() {
+        UUID subscriptionId = UUID.randomUUID();
+        WebhookSubscription subscription = new WebhookSubscription(
+                subscriptionId, callerMerchantId, "https://api.example.test", "parcel.status.changed.v1", "test-ref");
+        when(subscriptionRepository.findById(subscriptionId)).thenReturn(Optional.of(subscription));
+        when(deliveryRepository.findBySubscriptionIdOrderByCreatedAtDesc(eq(subscriptionId), any(Pageable.class)))
+                .thenReturn(List.of());
+        when(deliveryRepository.countBySubscriptionId(subscriptionId)).thenReturn(101L);
+
+        WebhookDeliveryLogListResponse logs = service.listDeliveries(callerSub, subscriptionId, 2, 100);
+
+        assertThat(logs.totalElements()).isEqualTo(101);
+        assertThat(logs.deliveries()).isEmpty();
+        verifyNoInteractions(attemptRepository);
+    }
+
+    @Test
+    void unrelatedMerchantCannotCountJobsOrReadAttempts() {
+        UUID subscriptionId = UUID.randomUUID();
+        WebhookSubscription subscription = new WebhookSubscription(
+                subscriptionId, UUID.randomUUID(), "https://api.example.test", "parcel.status.changed.v1", "test-ref");
+        when(subscriptionRepository.findById(subscriptionId)).thenReturn(Optional.of(subscription));
+
+        assertThatThrownBy(() -> service.listDeliveries(callerSub, subscriptionId, 0, 100))
+                .isInstanceOf(CrossTenantAccessException.class);
+        verifyNoInteractions(deliveryRepository, attemptRepository);
     }
 
     @Test
