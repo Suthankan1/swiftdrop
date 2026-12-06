@@ -11,7 +11,7 @@ function CurrentLocation() {
 }
 
 describe('workspace section navigation', () => {
-  it('selects booking for a customer confirmation and opens a different section', async () => {
+  it('represents a customer confirmation child page separately so Send a parcel remains reachable', async () => {
     const user = userEvent.setup()
     render(
       <MemoryRouter initialEntries={['/customer/booking/confirmed/synthetic-parcel']}>
@@ -21,13 +21,13 @@ describe('workspace section navigation', () => {
     )
 
     const picker = screen.getByRole('combobox', { name: 'Customer space sections' })
+    expect(picker).toHaveValue('/customer/booking/confirmed/synthetic-parcel')
+    await user.selectOptions(picker, '/customer/quote')
     expect(picker).toHaveValue('/customer/quote')
-    await user.selectOptions(picker, '/customer/history')
-    expect(picker).toHaveValue('/customer/history')
-    expect(screen.getByLabelText('Current URL')).toHaveTextContent('/customer/history')
+    expect(screen.getByLabelText('Current URL')).toHaveTextContent('/customer/quote')
   })
 
-  it('recognizes a merchant detail and opens the CSV action with its query', async () => {
+  it('represents a merchant order detail child page separately so My orders and CSV upload remain reachable', async () => {
     const user = userEvent.setup()
     render(
       <MemoryRouter initialEntries={['/merchant/orders/synthetic-parcel']}>
@@ -37,7 +37,10 @@ describe('workspace section navigation', () => {
     )
 
     const picker = screen.getByRole('combobox', { name: 'Merchant space sections' })
+    expect(picker).toHaveValue('/merchant/orders/synthetic-parcel')
+    await user.selectOptions(picker, '/merchant/orders')
     expect(picker).toHaveValue('/merchant/orders')
+    expect(screen.getByLabelText('Current URL')).toHaveTextContent('/merchant/orders')
     await user.selectOptions(picker, '/merchant/orders?upload=1')
     expect(picker).toHaveValue('/merchant/orders?upload=1')
     expect(screen.getByLabelText('Current URL')).toHaveTextContent('/merchant/orders?upload=1')

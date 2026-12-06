@@ -24,13 +24,16 @@ export function MerchantNav() {
   if (currentSection === orders && new URLSearchParams(search).get('upload') === '1') {
     selected = upload.path
   }
-  if (!currentSection && matchPath('/merchant/orders/:parcelId', pathname)) {
+  const currentPage = !currentSection && matchPath('/merchant/orders/:parcelId', pathname)
+    ? { path: pathname, label: 'Order details' }
+    : undefined
+  if (currentPage) {
     selected = orders.path
   }
 
   return (
     <>
-      <WorkspaceSectionPicker label={navigationLabel} activePath={selected} sections={sections} />
+      <WorkspaceSectionPicker label={navigationLabel} activePath={selected} sections={sections} currentPage={currentPage} />
       <nav className="merchant-sub-nav" aria-label={navigationLabel}>
         <NavLink end to={overview.path} className={tabClass}>{overview.label}</NavLink>
         <NavLink end to={orders.path} className={tabClass}>{orders.label}</NavLink>

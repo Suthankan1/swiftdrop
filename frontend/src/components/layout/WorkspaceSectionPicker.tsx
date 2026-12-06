@@ -7,9 +7,10 @@ interface WorkspaceSectionPickerProps {
   label: string
   activePath: string
   sections: readonly WorkspaceSection[]
+  currentPage?: WorkspaceSection
 }
 
-export function WorkspaceSectionPicker({ label, activePath, sections }: WorkspaceSectionPickerProps) {
+export function WorkspaceSectionPicker({ label, activePath, sections, currentPage }: WorkspaceSectionPickerProps) {
   const id = useId()
   const navigate = useNavigate()
 
@@ -20,10 +21,11 @@ export function WorkspaceSectionPicker({ label, activePath, sections }: Workspac
       <select
         id={id}
         className="form-control"
-        value={activePath}
+        value={currentPage ? currentPage.path : activePath}
         aria-describedby={`${id}-description`}
         onChange={event => { void navigate(event.target.value) }}
       >
+        {currentPage && <option value={currentPage.path} disabled>{currentPage.label}</option>}
         {sections.map(section => <option key={section.path} value={section.path}>{section.label}</option>)}
       </select>
     </div>

@@ -14,13 +14,16 @@ const navigationLabel = 'Customer space sections'
 function RoutedCustomerNav() {
   const { pathname } = useLocation()
   const currentSection = customerSections.find(section => matchPath(section.path, pathname))
-  const selected = matchPath('/customer/booking/confirmed/:parcelId', pathname)
+  const currentPage = !currentSection && matchPath('/customer/booking/confirmed/:parcelId', pathname)
+    ? { path: pathname, label: 'Booking confirmation' }
+    : undefined
+  const selected = currentPage
     ? '/customer/quote'
     : currentSection?.path ?? '/customer'
 
   return (
     <>
-      <WorkspaceSectionPicker label={navigationLabel} activePath={selected} sections={customerSections} />
+      <WorkspaceSectionPicker label={navigationLabel} activePath={selected} sections={customerSections} currentPage={currentPage} />
       <nav className="customer-sub-nav" aria-label={navigationLabel}>
         {customerSections.map(section => (
           <NavLink key={section.path} end={section.path === '/customer'} to={section.path}
