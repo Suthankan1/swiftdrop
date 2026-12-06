@@ -97,6 +97,12 @@ class OutboxPersistencePostgresIT {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @Autowired
+    private KafkaOutboxRelay relay;
+
+    @Autowired
+    private OutboxRelayProperties relayProperties;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
     private UUID parcelId;
     private final String courierSub = "courier-it-outbox";
@@ -390,6 +396,51 @@ class OutboxPersistencePostgresIT {
                     future.getEventId(), unrelated.getEventId());
         } finally {
             outboxEventRepository.deleteAllByIdInBatch(rows.stream().map(OutboxEvent::getEventId).toList());
+        }
+    }
+
+    @Test
+    void replacedClaimCannotSendOrChangeTheNewWorkersOutcome() {
+        Instant now = Instant.parse("2000-01-01T00:00:00Z");
+        OutboxEvent event = candidate(parcelId, 1L, OutboxStatus.PENDING, now.minusSeconds(1));
+        outboxEventRepository.saveAndFlush(event);
+        UUID eventId = event.getEventId();
+        try {
+            OutboxEvent firstClaim = relay.claimEvents(now).getFirst();
+            String oldToken = firstClaim.getClaimedBy();
+            Instant reclaimedAt = firstClaim.getClaimExpiresAt().plusSeconds(1);
+            KafkaOutboxRelay otherWorker = new KafkaOutboxRelay(outboxEventRepository, relayProperties, null);
+            TransactionTemplate tx = new TransactionTemplate(transactionManager);
+
+            int firstAttempt = tx.execute(status -> outboxEventRepository.prepareClaimForSend(
+                    eventId, oldToken, now, firstClaim.getClaimExpiresAt()));
+            assertThat(firstAttempt).isEqualTo(1);
+            int expiredAttempt = tx.execute(status -> outboxEventRepository.prepareClaimForSend(
+                    eventId, oldToken, reclaimedAt, reclaimedAt.plusSeconds(30)));
+            assertThat(expiredAttempt).isZero();
+
+            OutboxEvent secondClaim = tx.execute(status -> otherWorker.claimEvents(reclaimedAt)).getFirst();
+            String newToken = secondClaim.getClaimedBy();
+            assertThat(newToken).isNotEqualTo(oldToken);
+            assertThat(secondClaim.getAttemptCount()).isEqualTo(1);
+            int secondAttempt = tx.execute(status -> outboxEventRepository.prepareClaimForSend(
+                    eventId, newToken, reclaimedAt, reclaimedAt.plusSeconds(30)));
+            assertThat(secondAttempt).isEqualTo(1);
+
+            assertThat(relay.markPublished(eventId, oldToken, reclaimedAt)).isFalse();
+            assertThat(relay.markFailed(eventId, oldToken, "late failure")).isFalse();
+            assertThat(outboxEventRepository.findById(eventId).orElseThrow().getClaimedBy())
+                    .isEqualTo(newToken);
+            assertThat(relay.markPublished(eventId, newToken, reclaimedAt)).isTrue();
+            assertThat(relay.markFailed(eventId, oldToken, "late failure after publication")).isFalse();
+
+            OutboxEvent published = outboxEventRepository.findById(eventId).orElseThrow();
+            assertThat(published.getStatus()).isEqualTo(OutboxStatus.PUBLISHED);
+            assertThat(published.getAttemptCount()).isEqualTo(2);
+            assertThat(published.getClaimedBy()).isNull();
+            assertThat(published.getLastError()).isNull();
+        } finally {
+            outboxEventRepository.deleteById(eventId);
         }
     }
 

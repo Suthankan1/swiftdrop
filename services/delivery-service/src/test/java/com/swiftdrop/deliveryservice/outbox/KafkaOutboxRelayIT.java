@@ -81,6 +81,9 @@ class KafkaOutboxRelayIT {
     @Autowired
     private OutboxMetrics outboxMetrics;
 
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
     private Consumer<String, String> consumer;
     private static final String TOPIC = "parcel.lifecycle.v1";
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
@@ -311,6 +314,7 @@ class KafkaOutboxRelayIT {
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("injected isolated broker outage")));
         KafkaOutboxRelay failingRelay = new KafkaOutboxRelay(
                 outboxEventRepository, relayProperties, unavailableKafka, outboxMetrics);
+        failingRelay.setTransactionManager(transactionManager);
 
         assertThat(failingRelay.processBatch()).isZero();
         OutboxEvent failed = outboxEventRepository.findById(eventId).orElseThrow();
