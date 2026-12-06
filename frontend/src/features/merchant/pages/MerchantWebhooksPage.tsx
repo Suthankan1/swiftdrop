@@ -65,6 +65,9 @@ export function MerchantWebhooksPage() {
 
   const [oneTimeSecret, setOneTimeSecret] = useState<{ secret: string; endpointUrl: string } | null>(null)
   const [inspectingSub, setInspectingSub] = useState<WebhookSubscription | null>(null)
+  const inspectedSubscription = subscriptionsQuery.data?.find(
+    subscription => subscription.subscriptionId === inspectingSub?.subscriptionId,
+  )
   const [deletingSub, setDeletingSub] = useState<WebhookSubscription | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -109,8 +112,8 @@ export function MerchantWebhooksPage() {
     }
   }
 
-  const handleFetchDeliveries = useCallback((subscriptionId: string, signal?: AbortSignal): Promise<WebhookDeliveryLogListResponse> =>
-    commsApi.listDeliveries(subscriptionId, 0, 20, signal), [commsApi])
+  const handleFetchDeliveries = useCallback((subscriptionId: string, page: number, size: number, signal?: AbortSignal): Promise<WebhookDeliveryLogListResponse> =>
+    commsApi.listDeliveries(subscriptionId, page, size, signal), [commsApi])
 
   // 5. Auth / Role Fallbacks
   if (auth.snapshot.status !== 'authenticated') {
@@ -211,9 +214,10 @@ export function MerchantWebhooksPage() {
       )}
 
       {/* Modals */}
-      {inspectingSub && (
+      {isApproved && inspectedSubscription && (
         <WebhookDeliveryLogsModal
-          subscription={inspectingSub}
+          key={inspectedSubscription.subscriptionId}
+          subscription={inspectedSubscription}
           onClose={() => setInspectingSub(null)}
           fetchDeliveries={handleFetchDeliveries}
         />

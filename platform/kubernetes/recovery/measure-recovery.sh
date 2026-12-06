@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # SwiftDrop Platform — Recovery Point & Time Objective (RPO / RTO) Measurement
-# Calculates real, observed RPO and RTO from cryptographic timestamps, distinguishing
+# Calculates real, observed RPO and RTO from recorded timestamps, distinguishing
 # observed measurements from unapproved or proposed release budgets.
 # Canonical Reference: docs/architecture/BASELINE.md, Issue #167
 # ==============================================================================
@@ -16,7 +16,7 @@ usage() {
 Usage: $(basename "$0") [OPTIONS]
 
 Options:
-  --manifest <PATH>        Path to backup-manifest.json
+  --manifest <PATH>        Path to backup-manifest.json with a separately recorded checkpoint
   --timestamps <PATH>      Path to JSON file containing recovery execution timestamps
   --output <PATH>          Path to save formatted RPO/RTO report (optional)
   -h, --help               Show this help message
@@ -34,65 +34,75 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-python3 - << EOF
-import json, sys, os
+python3 - "$BACKUP_MANIFEST" "$TIMESTAMPS_FILE" "$OUTPUT_REPORT" <<'PYTHON'
+import json
+import sys
 from datetime import datetime, timezone
 
-manifest_path = "${BACKUP_MANIFEST}"
-timestamps_path = "${TIMESTAMPS_FILE}"
-output_path = "${OUTPUT_REPORT}"
+manifest_path, timestamps_path, output_path = sys.argv[1:]
+milestones = (
+    "last_consistent_checkpoint_at",
+    "failure_detected_at",
+    "recovery_started_at",
+    "restore_completed_at",
+    "application_readiness_at",
+    "business_verification_completed_at",
+)
 
-# Load manifest if provided
-last_checkpoint = None
-if manifest_path and os.path.isfile(manifest_path):
-    with open(manifest_path, "r", encoding="utf-8") as f:
-        m = json.load(f)
-        last_checkpoint = m.get("last_consistent_checkpoint_at") or m.get("capture_started_at")
 
-# Load timestamps file
-ts_data = {}
-if timestamps_path and os.path.isfile(timestamps_path):
-    with open(timestamps_path, "r", encoding="utf-8") as f:
-        ts_data = json.load(f)
+def read_object(path, label):
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8") as stream:
+            value = json.load(stream)
+    except (OSError, UnicodeError, ValueError):
+        sys.exit(f"Invalid or unavailable {label} JSON")
+    if not isinstance(value, dict):
+        sys.exit(f"Expected a JSON object for {label}")
+    return value
 
-# Required timestamp boundaries
-t_checkpoint_str = ts_data.get("last_consistent_checkpoint_at") or last_checkpoint
-t_failure_str = ts_data.get("failure_detected_at")
-t_recovery_start_str = ts_data.get("recovery_started_at")
-t_restore_complete_str = ts_data.get("restore_completed_at")
-t_app_ready_str = ts_data.get("application_readiness_at")
-t_biz_verified_str = ts_data.get("business_verification_completed_at")
 
-def parse_iso(ts):
-    if not ts:
+def parse_iso(name, value):
+    if value is None:
         return None
-    # Parse ISO 8601 with Z or offset
-    ts = ts.replace("Z", "+00:00")
-    return datetime.fromisoformat(ts)
+    try:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError):
+        sys.exit(f"Invalid timestamp for {name}")
+    if timestamp.tzinfo is None:
+        sys.exit(f"Timestamp for {name} requires a timezone")
+    return timestamp
 
-t_checkpoint = parse_iso(t_checkpoint_str)
-t_failure = parse_iso(t_failure_str)
-t_recovery_start = parse_iso(t_recovery_start_str)
-t_restore_complete = parse_iso(t_restore_complete_str)
-t_app_ready = parse_iso(t_app_ready_str)
-t_biz_verified = parse_iso(t_biz_verified_str)
+
+manifest = read_object(manifest_path, "backup manifest")
+timestamps = read_object(timestamps_path, "recovery timestamps")
+timestamp_values = {name: timestamps.get(name) for name in milestones}
+manifest_checkpoint = manifest.get("last_consistent_checkpoint_at")
+if (timestamp_values["last_consistent_checkpoint_at"] is None
+        and manifest_checkpoint != manifest.get("capture_started_at")):
+    timestamp_values["last_consistent_checkpoint_at"] = manifest_checkpoint
+
+parsed = {name: parse_iso(name, value) for name, value in timestamp_values.items()}
+recorded = [(name, timestamp) for name, timestamp in parsed.items() if timestamp is not None]
+for (prior_name, prior), (current_name, current) in zip(recorded, recorded[1:]):
+    if current < prior:
+        sys.exit(f"Recovery timeline is out of order: {current_name} precedes {prior_name}")
+
+t_checkpoint, t_failure, t_recovery_start, _, t_app_ready, t_biz_verified = parsed.values()
+t_checkpoint_str, t_failure_str, t_recovery_start_str, t_restore_complete_str, t_app_ready_str, t_biz_verified_str = (
+    timestamp_values.values()
+)
+start_boundary = t_recovery_start or t_failure
+observed_rpo_sec = int((t_failure - t_checkpoint).total_seconds()) if t_failure and t_checkpoint else None
+observed_rto_sec = (
+    int((t_biz_verified - start_boundary).total_seconds())
+    if start_boundary and t_app_ready and t_biz_verified else None
+)
 
 print("=" * 80)
 print("             SWIFTDROP RPO & RTO RECOVERY MEASUREMENT EVIDENCE                  ")
 print("=" * 80)
-
-# Calculate Observed RPO
-observed_rpo_sec = None
-if t_checkpoint and t_failure:
-    observed_rpo_sec = max(0, int((t_failure - t_checkpoint).total_seconds()))
-
-# Calculate Observed RTO
-observed_rto_sec = None
-# RTO measures from agreed failure/recovery boundary to verified application recovery
-start_boundary = t_recovery_start or t_failure
-end_boundary = t_biz_verified or t_app_ready or t_restore_complete
-if start_boundary and end_boundary:
-    observed_rto_sec = max(0, int((end_boundary - start_boundary).total_seconds()))
 
 print(f"Timestamp Log:")
 print(f"  Last Consistent Checkpoint:        {t_checkpoint_str or 'MISSING'}")
@@ -115,7 +125,7 @@ print(f"OBSERVED RTO (Recovery Time Objective):")
 if observed_rto_sec is not None:
     print(f"  Measured: {observed_rto_sec} seconds ({observed_rto_sec // 60}m {observed_rto_sec % 60}s)")
 else:
-    print(f"  Measured: UNMEASURED (Missing recovery start or verified completion timestamp)")
+    print(f"  Measured: UNMEASURED (Missing recovery start, application readiness or business verification timestamp)")
 print(f"  Budget Status: NOT APPROVED (Pending formal team decision in ADR)")
 
 print("-" * 80)
@@ -126,14 +136,7 @@ print("=" * 80)
 if output_path:
     report = {
         "calculated_at": datetime.now(timezone.utc).isoformat(),
-        "timestamps": {
-            "last_consistent_checkpoint_at": t_checkpoint_str,
-            "failure_detected_at": t_failure_str,
-            "recovery_started_at": t_recovery_start_str,
-            "restore_completed_at": t_restore_complete_str,
-            "application_readiness_at": t_app_ready_str,
-            "business_verification_completed_at": t_biz_verified_str
-        },
+        "timestamps": timestamp_values,
         "rpo": {
             "observed_seconds": observed_rpo_sec,
             "approved_budget_seconds": None,
@@ -148,4 +151,4 @@ if output_path:
     with open(output_path, "w", encoding="utf-8") as out:
         json.dump(report, out, indent=2)
     print(f"✓ Formatted measurement report saved to {output_path}")
-EOF
+PYTHON

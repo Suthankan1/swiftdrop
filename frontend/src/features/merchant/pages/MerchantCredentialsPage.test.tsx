@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -175,7 +175,8 @@ describe('Merchant Credential Settings Screen', () => {
     expect(await screen.findByRole('heading', { name: /api keys \(1\/3 active\)/i })).toBeInTheDocument()
     expect(screen.getByText('Warehouse Dispatch Integration')).toBeInTheDocument()
     expect(screen.getByText('swd_live_7a8b...')).toBeInTheDocument()
-    expect(screen.getByText('Readonly Tracking Script')).toBeInTheDocument()
+    const historicKey = screen.getByRole('row', { name: /Readonly Tracking Script/i })
+    expect(within(historicKey).getByText('parcels:read')).toBeInTheDocument()
     expect(screen.getByText('swd_live_9c0d...')).toBeInTheDocument()
 
     // Plaintext secrets or hashes MUST NOT exist anywhere in the document
@@ -248,7 +249,7 @@ describe('Merchant Credential Settings Screen', () => {
       name: 'Automated ERP Int',
       keyPrefix: 'swd_live_a1b2',
       plaintextKey: 'swd_live_a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6',
-      scopes: ['parcels:create', 'parcels:read'],
+      scopes: ['parcels:create'],
       createdAt: '2026-10-25T12:00:00Z',
       expiresAt: '2027-01-25T12:00:00Z',
     }
@@ -284,6 +285,12 @@ describe('Merchant Credential Settings Screen', () => {
 
     // Form modal opens
     expect(await screen.findByRole('heading', { name: 'Generate Merchant API Key' })).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Generate Merchant API Key' })
+    expect(within(dialog).getByText('parcels:create')).toBeInTheDocument()
+    expect(within(dialog).queryByText('parcels:read')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('webhooks:manage')).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+
 
     const nameInput = screen.getByLabelText(/key name/i)
     await user.type(nameInput, 'Automated ERP Int')
@@ -293,6 +300,9 @@ describe('Merchant Credential Settings Screen', () => {
 
     // One-time reveal modal appears
     expect(await screen.findByRole('heading', { name: 'API Key Generated' })).toBeInTheDocument()
+    const createRequest = fetchMock.mock.calls.find(([url, init]) => url.includes('/api-keys') && init?.method === 'POST')
+    expect(JSON.parse(String(createRequest?.[1]?.body))).toMatchObject({ scopes: ['parcels:create'] })
+
     expect(screen.getByText(/save this api key immediately/i)).toBeInTheDocument()
 
     const secretCode = screen.getByTestId('plaintext-api-key')

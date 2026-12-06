@@ -1,13 +1,29 @@
 import { Component } from 'react'
 import type { ReactNode } from 'react'
 
-export class AppErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
+interface AppErrorBoundaryProps {
+  children: ReactNode
+  fallback?: ReactNode
+  resetKey?: string
+}
+
+interface ErrorState {
+  failed: boolean
+  resetKey?: string
+}
+
+export class AppErrorBoundary extends Component<AppErrorBoundaryProps, ErrorState> {
+  state: ErrorState = { failed: false, resetKey: this.props.resetKey }
 
   static getDerivedStateFromError() { return { failed: true } }
 
+  static getDerivedStateFromProps(props: AppErrorBoundaryProps, state: ErrorState) {
+    return props.resetKey === state.resetKey ? null : { failed: false, resetKey: props.resetKey }
+  }
+
   render() {
     if (this.state.failed) {
+      if (this.props.fallback) return this.props.fallback
       return (
         <main className="page-container" id="main-content">
           <section className="state-panel" role="alert">

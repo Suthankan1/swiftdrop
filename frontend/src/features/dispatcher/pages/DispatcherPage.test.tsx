@@ -54,7 +54,7 @@ describe('Dispatcher role landing', () => {
     const auth = authenticated()
     render(entry(auth))
 
-    expect(screen.getByRole('heading', { name: 'Dispatcher workspace' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Dispatcher workspace' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { level: 2, name: dispatcherStaffFixture.displayName })).toBeInTheDocument()
     expect(screen.getByText(dispatcherStaffFixture.staffId)).toBeInTheDocument()
     expect(screen.getByText(dispatcherStaffFixture.email)).toBeInTheDocument()

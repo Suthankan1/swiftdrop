@@ -107,6 +107,18 @@ class AdminPricingHttpSecurityTest {
     }
 
     @Test
+    void rateVersionBeyondDeliveryCompatibilityLimitIsRejectedAtPricingBoundary() throws Exception {
+        String payload = """
+                {"versionCode":"%s","currency":"LKR","effectiveFrom":"2026-01-01T00:00:00Z"}
+                """.formatted("V".repeat(65));
+        mvc.perform(post(ROOT + "/rate-versions")
+                        .header("Authorization", "Bearer " + JWT.createSignedUserToken("admin", List.of("ADMIN")))
+                        .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(service);
+    }
+
+    @Test
     void malformedIdentifierIs400() throws Exception {
         mvc.perform(get(ROOT + "/zones/not-a-uuid").header("Authorization", "Bearer " + JWT.createSignedUserToken("admin", List.of("ADMIN"))))
                 .andExpect(status().isBadRequest());

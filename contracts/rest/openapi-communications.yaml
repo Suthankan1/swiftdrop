@@ -480,6 +480,16 @@ components:
         lastAttemptAt:
           type: string
           format: date-time
+          description: Legacy timestamp containing the latest recorded attempt time or the job creation time when there is no attempt.
+        createdAt:
+          type: string
+          format: date-time
+          description: Creation time of the webhook delivery job.
+        latestAttemptAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Time of the latest recorded attempt. Null means no attempt has been recorded. Older providers can omit this field.
         lastHttpStatusCode:
           type: integer
           example: 200

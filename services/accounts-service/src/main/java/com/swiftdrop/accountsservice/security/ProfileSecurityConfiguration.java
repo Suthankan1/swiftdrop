@@ -44,6 +44,7 @@ public class ProfileSecurityConfiguration {
                 .anonymous(Customizer.withDefaults())
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/users/me").hasRole("CUSTOMER")
                         .requestMatchers(HttpMethod.GET, "/api/v1/users/me").hasAnyRole("CUSTOMER", "MERCHANT", "COURIER", "DISPATCHER", "ADMIN")
                         // Gateway access check: any valid token may ask about its own subject.
                         .requestMatchers(HttpMethod.GET, "/api/v1/users/me/access").authenticated()

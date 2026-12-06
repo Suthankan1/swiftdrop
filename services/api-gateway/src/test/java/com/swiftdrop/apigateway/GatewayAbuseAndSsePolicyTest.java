@@ -96,6 +96,10 @@ public class GatewayAbuseAndSsePolicyTest {
         authServer.setDispatcher(new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
+                if ("/api/v1/users/me/access".equals(request.getPath())) {
+                    return new MockResponse().setHeader("Content-Type", "application/json")
+                            .setBody("{\"disabled\":false}");
+                }
                 if ("/realms/swiftdrop/protocol/openid-connect/certs".equals(request.getPath())) {
                     JWKSet jwkSet = new JWKSet(trustedRsaKey.toPublicJWK());
                     return new MockResponse()
@@ -147,6 +151,7 @@ public class GatewayAbuseAndSsePolicyTest {
         registry.add("swiftdrop.jwt.jwk-set-uri", () -> authServer.url("/realms/swiftdrop/protocol/openid-connect/certs").toString());
         registry.add("swiftdrop.jwt.issuer-uri", () -> issuerUrl);
         registry.add("swiftdrop.jwt.audience", () -> "swiftdrop-api");
+        registry.add("ACCOUNTS_SERVICE_URL", () -> authServer.url("/").toString());
         // Lower limits for test deterministic assertion
         registry.add("swiftdrop.gateway.rate-limit.public-limit-per-minute", () -> "5");
         registry.add("swiftdrop.gateway.rate-limit.public-burst-capacity", () -> "5");
