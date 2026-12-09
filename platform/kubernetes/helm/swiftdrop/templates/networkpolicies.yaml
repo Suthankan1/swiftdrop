@@ -117,6 +117,33 @@ spec:
           port: 8080
 
 ---
+# 4b. Ingress Controller (Traefik) -> cert-manager HTTP-01 Solver Pods in swiftdrop-apps
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-http01-solver-apps
+  namespace: {{ .Values.namespaces.apps }}
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8089
+
+---
 # 5. API Gateway Ingress & Egress Rules
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -738,6 +765,33 @@ spec:
         - protocol: TCP
           port: 587
     {{- end }}
+
+---
+# 13b. Ingress Controller (Traefik) -> cert-manager HTTP-01 Solver Pods in swiftdrop-identity
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-http01-solver-identity
+  namespace: {{ .Values.namespaces.identity }}
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8089
 
 # ------------------------------------------------------------------------------
 # C. Data & Messaging Namespace Cross-Boundary Isolation Policies
