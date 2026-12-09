@@ -248,7 +248,13 @@ class TestAzureK3sPredeploymentHardening(unittest.TestCase):
     def test_cloud_init_binds_traefik_host_ports_and_letsencrypt_script(self):
         """Verifies cloud-init configures Traefik hostPort 443 and TLS script + 8GB SKU exist."""
         self.assertIn("traefik-config.yaml", self.cloud_init_yaml)
+        self.assertIn("hostNetwork: false", self.cloud_init_yaml)
+        self.assertNotIn("hostNetwork: true", self.cloud_init_yaml)
+        self.assertIn("port: 8000", self.cloud_init_yaml)
+        self.assertIn("hostPort: 80", self.cloud_init_yaml)
+        self.assertIn("port: 8443", self.cloud_init_yaml)
         self.assertIn("hostPort: 443", self.cloud_init_yaml)
+        self.assertIn("maxSurge: 0", self.cloud_init_yaml)
         tls_script = SCRIPTS_DIR / "issue-letsencrypt-cert.sh"
         self.assertTrue(tls_script.is_file())
         self.assertTrue(os.access(tls_script, os.X_OK))

@@ -42,11 +42,20 @@ ${indent(6, k3s_config)}
         namespace: kube-system
       spec:
         valuesContent: |-
-          hostNetwork: true
+          hostNetwork: false
+          updateStrategy:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: 1
+          service:
+            type: ClusterIP
           ports:
             web:
+              port: 8000
               hostPort: 80
             websecure:
+              port: 8443
               hostPort: 443
 
   - path: /usr/local/bin/swiftdrop-bootstrap.sh
