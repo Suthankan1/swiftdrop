@@ -514,14 +514,30 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Configure Google Maven Central mirror
+        run: |
+          mkdir -p ~/.m2
+          cat << 'EOF' > ~/.m2/settings.xml
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+            <mirrors>
+              <mirror>
+                <id>central</id>
+                <name>Google Maven Central Mirror</name>
+                <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
+
       - name: Build and verify shared proto contracts
         run: |
           echo "================================================================================"
           echo "            SWIFTDROP PROTOBUF CONTRACT & GENERATION GATE                      "
           echo "================================================================================"
           chmod +x shared/proto-contracts/mvnw
-          export MAVEN_OPTS="-Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentKeepAliveRuntime=true -Dmaven.wagon.rto=60000"
-          if (cd shared/proto-contracts && (./mvnw -B clean install || (sleep 10 && ./mvnw -B clean install))); then
+          export MAVEN_OPTS="-Daether.connector.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentKeepAliveRuntime=true -Dmaven.wagon.rto=60000"
+          if (cd shared/proto-contracts && (./mvnw -B clean install || (sleep 10 && ./mvnw -B clean install) || (rm -f ~/.m2/settings.xml && ./mvnw -B clean install))); then
             echo "✓ shared/proto-contracts build, generation, and verification SUCCEEDED."
           else
             echo "✗ shared/proto-contracts build failed."
@@ -534,8 +550,8 @@ jobs:
           echo "            SWIFTDROP SHARED SECURITY ADAPTER GATE                             "
           echo "================================================================================"
           chmod +x shared/security-adapter/mvnw
-          export MAVEN_OPTS="-Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentKeepAliveRuntime=true -Dmaven.wagon.rto=60000"
-          if (cd shared/security-adapter && (./mvnw -B clean install || (sleep 10 && ./mvnw -B clean install))); then
+          export MAVEN_OPTS="-Daether.connector.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentKeepAliveRuntime=true -Dmaven.wagon.rto=60000"
+          if (cd shared/security-adapter && (./mvnw -B clean install || (sleep 10 && ./mvnw -B clean install) || (rm -f ~/.m2/settings.xml && ./mvnw -B clean install))); then
             echo "✓ shared/security-adapter build, verification, and tests SUCCEEDED."
           else
             echo "✗ shared/security-adapter build failed."
@@ -600,6 +616,23 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Configure Google Maven Central mirror
+        if: steps.change_check.outputs.changed == 'true'
+        run: |
+          mkdir -p ~/.m2
+          cat << 'EOF' > ~/.m2/settings.xml
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+            <mirrors>
+              <mirror>
+                <id>central</id>
+                <name>Google Maven Central Mirror</name>
+                <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
+
       - name: Download verified shared Maven artifacts
         if: steps.change_check.outputs.changed == 'true'
         uses: actions/download-artifact@cc203385981b70ca67e1cc392babf9cc229d5806 # v4.1.9
@@ -626,8 +659,8 @@ jobs:
           test -f "$SERVICE_DIR/pom.xml" || { echo "ERROR: $SERVICE_DIR/pom.xml missing!"; exit 1; }
           test -f "$SERVICE_DIR/mvnw" || { echo "ERROR: $SERVICE_DIR/mvnw missing!"; exit 1; }
           chmod +x "$SERVICE_DIR/mvnw"
-          export MAVEN_OPTS="-Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentKeepAliveRuntime=true -Dmaven.wagon.rto=60000"
-          (cd "$SERVICE_DIR" && (./mvnw -B verify || (echo "Maven verification failed, retrying after backoff..." && sleep 10 && ./mvnw -B verify) || mvn -B verify))
+          export MAVEN_OPTS="-Daether.connector.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentKeepAliveRuntime=true -Dmaven.wagon.rto=60000"
+          (cd "$SERVICE_DIR" && (./mvnw -B verify || (echo "Maven verification failed, retrying after backoff..." && sleep 10 && ./mvnw -B verify) || (echo "Falling back directly to Maven Central..." && rm -f ~/.m2/settings.xml && (./mvnw -B verify || mvn -B verify))))
           echo "✓ ${{ matrix.service }} build and verification SUCCEEDED."
 
       - name: Skip service verification
@@ -678,6 +711,23 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Configure Google Maven Central mirror
+        if: steps.change_check.outputs.changed == 'true'
+        run: |
+          mkdir -p ~/.m2
+          cat << 'EOF' > ~/.m2/settings.xml
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+            <mirrors>
+              <mirror>
+                <id>central</id>
+                <name>Google Maven Central Mirror</name>
+                <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
+
       - name: Download verified shared Maven artifacts
         if: steps.change_check.outputs.changed == 'true'
         uses: actions/download-artifact@cc203385981b70ca67e1cc392babf9cc229d5806 # v4.1.9
@@ -696,8 +746,8 @@ jobs:
         if: steps.change_check.outputs.changed == 'true'
         run: |
           chmod +x ai-assistant/mvnw
-          export MAVEN_OPTS="-Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentKeepAliveRuntime=true -Dmaven.wagon.rto=60000"
-          (cd ai-assistant && (./mvnw -B verify || (echo "Maven verification failed, retrying after backoff..." && sleep 10 && ./mvnw -B verify) || mvn -B verify))
+          export MAVEN_OPTS="-Daether.connector.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentKeepAliveRuntime=true -Dmaven.wagon.rto=60000"
+          (cd ai-assistant && (./mvnw -B verify || (echo "Maven verification failed, retrying after backoff..." && sleep 10 && ./mvnw -B verify) || (echo "Falling back directly to Maven Central..." && rm -f ~/.m2/settings.xml && (./mvnw -B verify || mvn -B verify))))
 
       - name: Build container image
         if: steps.change_check.outputs.changed == 'true'
