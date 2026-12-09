@@ -355,6 +355,20 @@ class TestWorkflowPipeline(unittest.TestCase):
         self.assertNotIn("down -v", text)
         self.assertLess(text.index("docker image prune"), text.index("check_disk_space.py"))
 
+    def test_java_jobs_configure_maven_central_mirror(self):
+        """Java CI jobs must configure Google Maven Central mirror with upstream fallback."""
+        data = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+        jobs = data.get("jobs", {})
+        for job_id in ("java-shared-libraries", "java-service-tests", "ai-assistant-tests"):
+            with self.subTest(job=job_id):
+                steps = jobs[job_id]["steps"]
+                mirror_steps = [s for s in steps if s.get("name") == "Configure Google Maven Central mirror"]
+                self.assertEqual(len(mirror_steps), 1, f"{job_id} must define Configure Google Maven Central mirror")
+                script = mirror_steps[0]["run"]
+                self.assertIn("https://maven-central.storage-download.googleapis.com/maven2", script)
+                self.assertIn("<id>central</id>", script)
+                self.assertIn("<mirrorOf>central</mirrorOf>", script)
+
 
 
 @unittest.skipUnless(shutil.which("gitleaks"), "requires the Gitleaks binary")
