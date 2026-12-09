@@ -73,25 +73,72 @@ create_or_update_secret swiftdrop-apps swiftdrop-minio-secret \
   --from-literal=accesskey="${MINIO_ROOT_USER:-swiftdrop_storage_admin}" \
   --from-literal=secretkey="${MINIO_ROOT_PASSWORD:-minio_dev_password}"
 
-# Generated once per run unless provided; Keycloak and Delivery must receive the same client secret.
+# Generated once per run unless provided; Keycloak and services must receive matching client secrets.
 DELIVERY_CLIENT_SECRET="${DELIVERY_CLIENT_SECRET:-$(openssl rand -hex 32)}"
+COMMUNICATIONS_CLIENT_SECRET="${COMMUNICATIONS_CLIENT_SECRET:-$(openssl rand -hex 32)}"
+GRAPHQL_CLIENT_SECRET="${GRAPHQL_CLIENT_SECRET:-$(openssl rand -hex 32)}"
 WEBHOOK_ENCRYPTION_KEY="${WEBHOOK_ENCRYPTION_KEY:-$(openssl rand -hex 32)}"
+KEYCLOAK_ADMIN_USER="${KEYCLOAK_ADMIN_USER:-admin}"
+KEYCLOAK_ADMIN_PASSWORD="${KEYCLOAK_ADMIN_PASSWORD:-admin_local_dev}"
 
 create_or_update_secret swiftdrop-apps swiftdrop-internal-client-secret \
-  --from-literal=delivery-client-secret="${DELIVERY_CLIENT_SECRET}"
+  --from-literal=delivery-client-secret="${DELIVERY_CLIENT_SECRET}" \
+  --from-literal=communications-client-secret="${COMMUNICATIONS_CLIENT_SECRET}" \
+  --from-literal=graphql-client-secret="${GRAPHQL_CLIENT_SECRET}"
+
+create_or_update_secret swiftdrop-apps accounts-idp-admin-secret \
+  --from-literal=username="${KEYCLOAK_ADMIN_USER}" \
+  --from-literal=password="${KEYCLOAK_ADMIN_PASSWORD}"
 
 create_or_update_secret swiftdrop-apps communications-webhook-key \
   --from-literal=encryption-key="${WEBHOOK_ENCRYPTION_KEY}"
+
+# Internal gRPC TLS bundle (PKCS#8 key + multi-SAN certificate)
+GRPC_TLS_DIR="$(mktemp -d)"
+trap 'rm -rf "${GRPC_TLS_DIR}"' EXIT
+openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
+  -keyout "${GRPC_TLS_DIR}/ca.key" -out "${GRPC_TLS_DIR}/ca.crt" \
+  -subj "/CN=SwiftDrop Internal gRPC CA" 2>/dev/null
+openssl genrsa -out "${GRPC_TLS_DIR}/server.rsa.key" 2048 2>/dev/null
+openssl pkcs8 -topk8 -nocrypt -in "${GRPC_TLS_DIR}/server.rsa.key" -out "${GRPC_TLS_DIR}/server.key"
+cat > "${GRPC_TLS_DIR}/grpc-san.cnf" << 'GRPC_EOF'
+[req]
+distinguished_name = dn
+req_extensions = req_ext
+prompt = no
+[dn]
+CN = swiftdrop-grpc
+[req_ext]
+subjectAltName = @alt_names
+[alt_names]
+DNS.1 = accounts-service
+DNS.2 = pricing-service
+DNS.3 = delivery-service
+DNS.4 = accounts-service.swiftdrop-apps.svc.cluster.local
+DNS.5 = pricing-service.swiftdrop-apps.svc.cluster.local
+DNS.6 = delivery-service.swiftdrop-apps.svc.cluster.local
+DNS.7 = localhost
+IP.1 = 127.0.0.1
+GRPC_EOF
+openssl req -new -key "${GRPC_TLS_DIR}/server.key" -out "${GRPC_TLS_DIR}/server.csr" -config "${GRPC_TLS_DIR}/grpc-san.cnf" 2>/dev/null
+openssl x509 -req -in "${GRPC_TLS_DIR}/server.csr" -CA "${GRPC_TLS_DIR}/ca.crt" -CAkey "${GRPC_TLS_DIR}/ca.key" -CAcreateserial \
+  -out "${GRPC_TLS_DIR}/server.crt" -days 365 -extensions req_ext -extfile "${GRPC_TLS_DIR}/grpc-san.cnf" 2>/dev/null
+create_or_update_secret swiftdrop-apps swiftdrop-grpc-tls \
+  --from-file=ca.crt="${GRPC_TLS_DIR}/ca.crt" \
+  --from-file=server.crt="${GRPC_TLS_DIR}/server.crt" \
+  --from-file=server.key="${GRPC_TLS_DIR}/server.key"
 
 # --- swiftdrop-identity secrets ---
 echo ""
 echo "--- 4. PROVISIONING SWIFTDROP-IDENTITY SECRETS ---"
 create_or_update_secret swiftdrop-identity keycloak-admin-secret \
-  --from-literal=admin-username="${KEYCLOAK_ADMIN_USER:-admin}" \
-  --from-literal=admin-password="${KEYCLOAK_ADMIN_PASSWORD:-admin_local_dev}"
+  --from-literal=admin-username="${KEYCLOAK_ADMIN_USER}" \
+  --from-literal=admin-password="${KEYCLOAK_ADMIN_PASSWORD}"
 
 create_or_update_secret swiftdrop-identity swiftdrop-internal-client-secret \
-  --from-literal=delivery-client-secret="${DELIVERY_CLIENT_SECRET}"
+  --from-literal=delivery-client-secret="${DELIVERY_CLIENT_SECRET}" \
+  --from-literal=communications-client-secret="${COMMUNICATIONS_CLIENT_SECRET}" \
+  --from-literal=graphql-client-secret="${GRAPHQL_CLIENT_SECRET}"
 
 create_or_update_secret swiftdrop-identity keycloak-db-secret \
   --from-literal=username="${KEYCLOAK_DB_USERNAME:-keycloak}" \

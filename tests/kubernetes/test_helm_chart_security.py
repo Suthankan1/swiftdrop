@@ -216,6 +216,27 @@ class TestHelmChartSecurity(unittest.TestCase):
         self.assertIn("allow-dns-egress-apps", policy_names)
         self.assertIn("allow-gateway-egress", policy_names)
         self.assertIn("allow-graphql-traffic", policy_names)
+        for solver_name, expected_ns in [
+            ("allow-ingress-to-http01-solver-apps", "swiftdrop-apps"),
+            ("allow-ingress-to-http01-solver-identity", "swiftdrop-identity"),
+        ]:
+            solver_pol = next((p for p in netpols if p["metadata"]["name"] == solver_name), None)
+            self.assertIsNotNone(solver_pol, f"Missing NetworkPolicy {solver_name}")
+            self.assertEqual(solver_pol["metadata"]["namespace"], expected_ns)
+            spec = solver_pol["spec"]
+            self.assertEqual(spec["podSelector"]["matchLabels"].get("acme.cert-manager.io/http01-solver"), "true")
+            self.assertEqual(spec["policyTypes"], ["Ingress"])
+            self.assertEqual(len(spec["ingress"]), 1)
+            self.assertEqual(
+                spec["ingress"][0]["from"],
+                [
+                    {
+                        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+                    }
+                ],
+            )
+            self.assertEqual(spec["ingress"][0]["ports"], [{"protocol": "TCP", "port": 8089}])
 
     def test_graphql_network_policy_cannot_reach_database(self):
         """Verifies GraphQL NetworkPolicy strictly prohibits direct database access."""

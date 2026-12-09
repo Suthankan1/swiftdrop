@@ -19,7 +19,7 @@ infrastructure_operator          = "Suthankan1"
 # ------------------------------------------------------------------------------
 subscription_id     = "00000000-0000-0000-0000-000000000000"
 resource_group_name = "rg-swiftdrop-demo"
-location            = "westeurope"
+location            = "westeurope" # Approved: westeurope, northeurope, centralindia
 environment         = "demo"
 
 # ------------------------------------------------------------------------------
@@ -29,12 +29,12 @@ vnet_address_space       = ["10.10.0.0/16"]
 subnet_address_prefix    = ["10.10.1.0/24"]
 enable_public_ip         = true
 allowed_ssh_source_cidrs = ["203.0.113.50/32"] # MUST be operator's specific IP/CIDR. NEVER 0.0.0.0/0
-enable_http_port_80      = false
+enable_http_port_80      = false # Set true for Let's Encrypt HTTP-01 TLS issuance
 
 # ------------------------------------------------------------------------------
 # 4. Compute & Persistent Storage
 # ------------------------------------------------------------------------------
-vm_size                 = "Standard_B4ms"
+vm_size                 = "Standard_B2s_v2" # Use Standard_B2s_v2 (8 GiB, no monitoring) or Standard_B4ms (16 GiB)
 admin_username          = "swiftdropadmin"
 operator_ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... operator@example"
 os_disk_type            = "StandardSSD_LRS"

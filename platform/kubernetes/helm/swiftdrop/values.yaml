@@ -8,6 +8,11 @@ global:
   clusterDomain: cluster.local
   imagePullSecrets: []
 
+grpcTls:
+  enabled: false
+  secretName: swiftdrop-grpc-tls
+  mountPath: /etc/swiftdrop/grpc-tls
+
 namespaces:
   apps: swiftdrop-apps
   identity: swiftdrop-identity
@@ -133,6 +138,9 @@ apiGateway:
     communicationsServiceUrl: http://communications-service.swiftdrop-apps.svc.cluster.local:8084
     graphqlServiceUrl: http://graphql-query-service.swiftdrop-apps.svc.cluster.local:8085
     aiAssistantUrl: http://ai-assistant.swiftdrop-apps.svc.cluster.local:8086
+    gatewayConnectTimeoutMs: "10000"
+    gatewayResponseTimeout: "30s"
+    merchantKeysDelegateToService: "true"
     corsAllowedOrigin: "https://swiftdrop.local:18443,http://localhost:5173,http://localhost:3000"
     javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k"
 
@@ -185,11 +193,15 @@ accounts:
     keycloakIssuerUri: https://swiftdrop.local:18443/realms/swiftdrop
     keycloakJwksUri: http://keycloak.swiftdrop-identity.svc.cluster.local:8080/realms/swiftdrop/protocol/openid-connect/certs
     jwtAudience: swiftdrop-api
+    keycloakAdminServerUrl: http://keycloak.swiftdrop-identity.svc.cluster.local:8080
     javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k"
   secretRefs:
     dbSecretName: accounts-db-secret
     dbUsernameKey: username
     dbPasswordKey: password
+    idpAdminSecretName: accounts-idp-admin-secret
+    idpAdminUsernameKey: username
+    idpAdminPasswordKey: password
 
 # ------------------------------------------------------------------------------
 # 4. Pricing & Zones Service
@@ -298,6 +310,10 @@ delivery:
     jwtAudience: swiftdrop-api
     pricingGrpcHost: pricing-service.swiftdrop-apps.svc.cluster.local
     pricingGrpcPort: 9083
+    accountsGrpcHost: accounts-service.swiftdrop-apps.svc.cluster.local
+    accountsGrpcPort: 9081
+    accountsGrpcDeadlineMs: "10000"
+    courierMaxCapacity: "5"
     storageEnabled: "true"
     s3Endpoint: http://minio.swiftdrop-messaging.svc.cluster.local:9000
     storageBucket: swiftdrop-pod
@@ -361,15 +377,24 @@ communications:
     accountsGrpcPort: 9081
     deliveryGrpcHost: delivery-service.swiftdrop-apps.svc.cluster.local
     deliveryGrpcPort: 9082
+    kafkaBootstrapServers: kafka.swiftdrop-messaging.svc.cluster.local:29092
+    keycloakIssuerUri: https://swiftdrop.local:18443/realms/swiftdrop
+    keycloakJwksUri: http://keycloak.swiftdrop-identity.svc.cluster.local:8080/realms/swiftdrop/protocol/openid-connect/certs
+    jwtAudience: swiftdrop-api
     mailHost: mailpit.swiftdrop-messaging.svc.cluster.local
     mailPort: 1025
+    notificationEmailFrom: notifications@swiftdrop.com
     javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k"
+  webhooks:
+    allowExternalHttps: false
   secretRefs:
     dbSecretName: communications-db-secret
     dbUsernameKey: username
     dbPasswordKey: password
     webhookKeySecretName: communications-webhook-key
     webhookKeyKey: encryption-key
+    internalClientSecretName: swiftdrop-internal-client-secret
+    communicationsClientSecretKey: communications-client-secret
 
 # ------------------------------------------------------------------------------
 # 7. GraphQL Query API
@@ -416,10 +441,15 @@ graphql:
     serverPort: 8085
     accountsGrpcTarget: accounts-service.swiftdrop-apps.svc.cluster.local:9081
     deliveryGrpcTarget: delivery-service.swiftdrop-apps.svc.cluster.local:9082
+    grpcDeadlineMs: "10000"
+    courierMaxCapacity: "5"
     keycloakIssuerUri: http://localhost:8090/realms/swiftdrop
     keycloakJwksUri: http://keycloak.swiftdrop-identity.svc.cluster.local:8080/realms/swiftdrop/protocol/openid-connect/certs
     jwtAudience: swiftdrop-api
     javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k"
+  secretRefs:
+    internalClientSecretName: swiftdrop-internal-client-secret
+    graphqlClientSecretKey: graphql-client-secret
 
 # ------------------------------------------------------------------------------
 # 7b. AI delivery assistant (optional, opt-in)
@@ -467,7 +497,7 @@ aiAssistant:
       periodSeconds: 5
   config:
     serverPort: 8086
-    geminiModel: gemini-2.5-flash
+    geminiModel: gemini-3.5-flash-lite
     pricingServiceUrl: http://pricing-service.swiftdrop-apps.svc.cluster.local:8082
     deliveryServiceUrl: http://delivery-service.swiftdrop-apps.svc.cluster.local:8083
     keycloakIssuerUri: https://swiftdrop.local:18443/realms/swiftdrop
@@ -535,6 +565,8 @@ keycloak:
     httpEnabled: "true"
     healthEnabled: "true"
     javaOptsAppend: "-Dkeycloak.migration.replace-placeholders=true -Xms192m -Xmx384m"
+  network:
+    allowExternalHttps: false
   secretRefs:
     adminSecretName: keycloak-admin-secret
     adminUsernameKey: admin-username
@@ -547,6 +579,8 @@ keycloak:
     googleClientSecretKey: client-secret
     internalClientSecretName: swiftdrop-internal-client-secret
     deliveryClientSecretKey: delivery-client-secret
+    communicationsClientSecretKey: communications-client-secret
+    graphqlClientSecretKey: graphql-client-secret
     smtpSecretName: swiftdrop-smtp-secret
     smtpHostKey: host
     smtpPortKey: port

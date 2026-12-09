@@ -2,6 +2,7 @@
 # SwiftDrop Platform — Azure K3s Application Helm Values
 # Canonical Reference: docs/deployment/OPTIONAL_AZURE_K3S_SPENDING_AUTHORIZATION.md
 # Invariant: External HTTPS on port 443; Keycloak admin disabled; persistent DBs.
+# Tuned to fit 8 GiB / 2 vCPU Standard_B2s_v2 (without monitoring) and 16 GiB VMs.
 # Verified immutable linux/amd64 runtime images from GitHub Actions run #42387115452.
 # ==============================================================================
 
@@ -10,6 +11,11 @@ global:
   # GHCR packages (ghcr.io/suthankan1/swiftdrop-*) are public; anonymous pull is supported.
   # Kubernetes imagePullSecrets is supported if private registries or credentials are used:
   imagePullSecrets: []
+
+grpcTls:
+  enabled: true
+  secretName: swiftdrop-grpc-tls
+  mountPath: /etc/swiftdrop/grpc-tls
 
 namespaces:
   apps: swiftdrop-apps
@@ -51,10 +57,10 @@ frontend:
     pullPolicy: IfNotPresent
   resources:
     requests:
-      cpu: 50m
-      memory: 64Mi
+      cpu: 30m
+      memory: 48Mi
     limits:
-      cpu: 200m
+      cpu: 150m
       memory: 128Mi
 
 apiGateway:
@@ -67,16 +73,16 @@ apiGateway:
     pullPolicy: IfNotPresent
   resources:
     requests:
-      cpu: 100m
+      cpu: 80m
       memory: 256Mi
     limits:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 400m
+      memory: 448Mi
   config:
     keycloakIssuerUri: https://auth.demo.swiftdrop.net/realms/swiftdrop
     keycloakJwksUri: http://keycloak.swiftdrop-identity.svc.cluster.local:8080/realms/swiftdrop/protocol/openid-connect/certs
     corsAllowedOrigin: "https://demo.swiftdrop.net,https://app.demo.swiftdrop.net"
-    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
+    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx224m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
 
 accounts:
   enabled: true
@@ -88,15 +94,15 @@ accounts:
     pullPolicy: IfNotPresent
   resources:
     requests:
-      cpu: 100m
+      cpu: 80m
       memory: 256Mi
     limits:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 400m
+      memory: 448Mi
   config:
     keycloakIssuerUri: https://auth.demo.swiftdrop.net/realms/swiftdrop
     keycloakJwksUri: http://keycloak.swiftdrop-identity.svc.cluster.local:8080/realms/swiftdrop/protocol/openid-connect/certs
-    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
+    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx224m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
 
 pricing:
   enabled: true
@@ -108,15 +114,15 @@ pricing:
     pullPolicy: IfNotPresent
   resources:
     requests:
-      cpu: 100m
+      cpu: 80m
       memory: 256Mi
     limits:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 400m
+      memory: 448Mi
   config:
     keycloakIssuerUri: https://auth.demo.swiftdrop.net/realms/swiftdrop
     keycloakJwksUri: http://keycloak.swiftdrop-identity.svc.cluster.local:8080/realms/swiftdrop/protocol/openid-connect/certs
-    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
+    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx224m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
 
 delivery:
   enabled: true
@@ -128,15 +134,15 @@ delivery:
     pullPolicy: IfNotPresent
   resources:
     requests:
-      cpu: 100m
+      cpu: 80m
       memory: 256Mi
     limits:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 400m
+      memory: 448Mi
   config:
     keycloakIssuerUri: https://auth.demo.swiftdrop.net/realms/swiftdrop
     keycloakJwksUri: http://keycloak.swiftdrop-identity.svc.cluster.local:8080/realms/swiftdrop/protocol/openid-connect/certs
-    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
+    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx224m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
 
 communications:
   enabled: true
@@ -148,13 +154,16 @@ communications:
     pullPolicy: IfNotPresent
   resources:
     requests:
-      cpu: 100m
+      cpu: 80m
       memory: 256Mi
     limits:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 400m
+      memory: 448Mi
   config:
-    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
+    kafkaBootstrapServers: kafka.swiftdrop-messaging.svc.cluster.local:29092
+    keycloakIssuerUri: https://auth.demo.swiftdrop.net/realms/swiftdrop
+    keycloakJwksUri: http://keycloak.swiftdrop-identity.svc.cluster.local:8080/realms/swiftdrop/protocol/openid-connect/certs
+    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx224m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
 
 graphql:
   enabled: true
@@ -166,15 +175,15 @@ graphql:
     pullPolicy: IfNotPresent
   resources:
     requests:
-      cpu: 100m
+      cpu: 80m
       memory: 256Mi
     limits:
-      cpu: 500m
-      memory: 512Mi
+      cpu: 400m
+      memory: 448Mi
   config:
     keycloakIssuerUri: https://auth.demo.swiftdrop.net/realms/swiftdrop
     keycloakJwksUri: http://keycloak.swiftdrop-identity.svc.cluster.local:8080/realms/swiftdrop/protocol/openid-connect/certs
-    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
+    javaToolOptions: "-XX:+UseContainerSupport -Xms96m -Xmx224m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+ExitOnOutOfMemoryError"
 
 keycloak:
   enabled: true
@@ -186,10 +195,10 @@ keycloak:
     pullPolicy: IfNotPresent
   resources:
     requests:
-      cpu: 150m
+      cpu: 120m
       memory: 384Mi
     limits:
-      cpu: 800m
+      cpu: 700m
       memory: 768Mi
   config:
     hostname: https://auth.demo.swiftdrop.net

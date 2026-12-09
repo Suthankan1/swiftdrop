@@ -31,6 +31,33 @@ ${indent(6, storage_mount_script)}
     content: |
 ${indent(6, k3s_config)}
 
+  - path: /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
+    permissions: "0644"
+    owner: root:root
+    content: |
+      apiVersion: helm.cattle.io/v1
+      kind: HelmChartConfig
+      metadata:
+        name: traefik
+        namespace: kube-system
+      spec:
+        valuesContent: |-
+          hostNetwork: false
+          updateStrategy:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: 1
+          service:
+            type: ClusterIP
+          ports:
+            web:
+              port: 8000
+              hostPort: 80
+            websecure:
+              port: 8443
+              hostPort: 443
+
   - path: /usr/local/bin/swiftdrop-bootstrap.sh
     permissions: "0755"
     owner: root:root

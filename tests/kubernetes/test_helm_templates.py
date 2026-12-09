@@ -81,6 +81,49 @@ class TestHelmTemplates(unittest.TestCase):
         self.assertEqual(del_data.get("SERVER_PORT"), "8083")
         self.assertEqual(del_data.get("DELIVERY_GRPC_PORT"), "9082")
         self.assertIn("KAFKA_BOOTSTRAP_SERVERS", del_data)
+        self.assertIn("ACCOUNTS_GRPC_HOST", del_data)
+
+        # Accounts ConfigMap
+        self.assertIn("SWIFTDROP_KEYCLOAK_ADMIN_SERVERURL", acc_data)
+
+        # Communications ConfigMap
+        self.assertIn("swiftdrop-communications-config", cm_docs)
+        comm_data = cm_docs["swiftdrop-communications-config"]
+        self.assertIn("KAFKA_BOOTSTRAP_SERVERS", comm_data)
+        self.assertIn("KEYCLOAK_ISSUER_URI", comm_data)
+
+    def test_grpc_tls_render_when_enabled(self):
+        """Verifies ConfigMaps and Deployments include gRPC TLS env vars and volume mounts when enabled."""
+        cmd = ["helm", "template", "swiftdrop", HELM_DIR, "-f", VALUES_FILE, "--set", "grpcTls.enabled=true"]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+        docs = [d for d in yaml.safe_load_all(res.stdout) if d is not None]
+        cm_docs = {d["metadata"]["name"]: d.get("data", {}) for d in docs if d.get("kind") == "ConfigMap"}
+        dep_docs = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Deployment"}
+
+        for cm_name in [
+            "swiftdrop-accounts-config",
+            "swiftdrop-pricing-config",
+            "swiftdrop-delivery-config",
+            "swiftdrop-communications-config",
+            "swiftdrop-graphql-config",
+        ]:
+            self.assertEqual(cm_docs[cm_name].get("SWIFTDROP_GRPC_TLS_ENABLED"), "true")
+
+        for dep_name in [
+            "accounts-service",
+            "pricing-service",
+            "delivery-service",
+            "communications-service",
+            "graphql-query-service",
+        ]:
+            pod_spec = dep_docs[dep_name]["spec"]["template"]["spec"]
+            self.assertEqual(pod_spec["securityContext"].get("fsGroup"), 10001)
+            mounts = pod_spec["containers"][0].get("volumeMounts", [])
+            self.assertTrue(any(m.get("mountPath") == "/etc/swiftdrop/grpc-tls" for m in mounts))
+            volumes = {v["name"]: v for v in pod_spec.get("volumes", [])}
+            self.assertIn("grpc-tls", volumes)
+            self.assertEqual(volumes["grpc-tls"]["secret"]["secretName"], "swiftdrop-grpc-tls")
+            self.assertEqual(volumes["grpc-tls"]["secret"]["defaultMode"], 0o440)
 
     def test_probes_configured_on_all_deployments(self):
         """Verifies that liveness and readiness probes are present on all 8 deployments."""

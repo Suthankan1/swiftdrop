@@ -124,8 +124,14 @@ kubectl create namespace swiftdrop-monitoring
 # 3. Inject application and infrastructure secrets across namespaces
 # (Zero secrets in Terraform state — injected directly into cluster)
 #
-# Automated Option (recommended — generates cryptographic secrets without shell history):
-#   ./scripts/create-azure-secrets.sh --tls-cert /path/to/fullchain.pem --tls-key /path/to/privkey.pem --with-monitoring
+# Recommended Automated Flow (generates internal gRPC TLS certs, client secrets,
+# and provisions all required secrets across namespaces without shell history leaks):
+#   # Option A (Let's Encrypt HTTPS for <PUBLIC_IP>.sslip.io, requires enable_http_port_80 = true):
+#   ./scripts/issue-letsencrypt-cert.sh --host "${PUBLIC_IP}.sslip.io" --email "<operator-email>"
+#   ./scripts/create-azure-secrets.sh
+#
+#   # Option B (Self-signed quick test or BYOC certificate):
+#   ./scripts/create-azure-secrets.sh --tls-cert /path/to/fullchain.pem --tls-key /path/to/privkey.pem
 #
 # Manual Equivalent (DB usernames MUST match init-scripts-configmap.yaml: *_app and keycloak):
 
@@ -245,8 +251,10 @@ helm upgrade --install swiftdrop-messaging ../../kubernetes/helm/swiftdrop-messa
   --values ../../kubernetes/helm/environments/azure-k3s/messaging-values.yaml
 
 # 6. Deploy Application & Identity Services
-# For free wildcard DNS (sslip.io) same-origin demo without a custom domain, pass:
+# Note: On the 8 GiB Standard_B2s_v2 profile, skip Step 7 (swiftdrop-monitoring) to preserve RAM headroom.
+# For free wildcard DNS (sslip.io) same-origin demo without a custom domain, pass the latest main commit tag:
 #   DEMO_HOST="${PUBLIC_IP}.sslip.io"
+#   IMAGE_TAG="<merged-main-short-sha>"
 #   --set ingress.host="${DEMO_HOST}" \
 #   --set ingress.subdomains.enabled=false \
 #   --set apiGateway.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
@@ -254,14 +262,23 @@ helm upgrade --install swiftdrop-messaging ../../kubernetes/helm/swiftdrop-messa
 #   --set accounts.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
 #   --set pricing.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
 #   --set delivery.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
+#   --set communications.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
 #   --set graphql.config.keycloakIssuerUri="https://${DEMO_HOST}/realms/swiftdrop" \
-#   --set keycloak.config.hostname="https://${DEMO_HOST}"
+#   --set keycloak.config.hostname="https://${DEMO_HOST}" \
+#   --set frontend.image.tag="${IMAGE_TAG}" --set frontend.image.digest="" \
+#   --set apiGateway.image.tag="${IMAGE_TAG}" --set apiGateway.image.digest="" \
+#   --set accounts.image.tag="${IMAGE_TAG}" --set accounts.image.digest="" \
+#   --set pricing.image.tag="${IMAGE_TAG}" --set pricing.image.digest="" \
+#   --set delivery.image.tag="${IMAGE_TAG}" --set delivery.image.digest="" \
+#   --set communications.image.tag="${IMAGE_TAG}" --set communications.image.digest="" \
+#   --set graphql.image.tag="${IMAGE_TAG}" --set graphql.image.digest="" \
+#   --set keycloak.image.tag="${IMAGE_TAG}" --set keycloak.image.digest=""
 helm upgrade --install swiftdrop ../../kubernetes/helm/swiftdrop \
   --namespace swiftdrop-apps \
   --values ../../kubernetes/helm/swiftdrop/values.yaml \
   --values ../../kubernetes/helm/environments/azure-k3s/swiftdrop-values.yaml
 
-# 7. Deploy Observability & Monitoring
+# 7. Deploy Observability & Monitoring (Optional — omit on 8 GiB Standard_B2s_v2; requires 16 GiB VM)
 helm upgrade --install swiftdrop-monitoring ../../kubernetes/helm/swiftdrop-monitoring \
   --namespace swiftdrop-monitoring \
   --values ../../kubernetes/helm/swiftdrop-monitoring/values.yaml \

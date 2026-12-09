@@ -25,6 +25,9 @@ data:
   {{- if .Values.aiAssistant.enabled }}
   AI_ASSISTANT_URL: {{ .Values.apiGateway.config.aiAssistantUrl | quote }}
   {{- end }}
+  GATEWAY_CONNECT_TIMEOUT_MS: {{ .Values.apiGateway.config.gatewayConnectTimeoutMs | default "10000" | quote }}
+  GATEWAY_RESPONSE_TIMEOUT: {{ .Values.apiGateway.config.gatewayResponseTimeout | default "30s" | quote }}
+  SWIFTDROP_GATEWAY_MERCHANT_KEYS_DELEGATE_TO_SERVICE: {{ .Values.apiGateway.config.merchantKeysDelegateToService | default "true" | quote }}
   CORS_ALLOWED_ORIGIN: {{ .Values.apiGateway.config.corsAllowedOrigin | quote }}
   JAVA_TOOL_OPTIONS: {{ .Values.apiGateway.config.javaToolOptions | quote }}
 {{- end }}
@@ -45,7 +48,9 @@ data:
   KEYCLOAK_ISSUER_URI: {{ .Values.accounts.config.keycloakIssuerUri | quote }}
   KEYCLOAK_JWKS_URI: {{ .Values.accounts.config.keycloakJwksUri | quote }}
   JWT_AUDIENCE: {{ .Values.accounts.config.jwtAudience | quote }}
+  SWIFTDROP_KEYCLOAK_ADMIN_SERVERURL: {{ .Values.accounts.config.keycloakAdminServerUrl | default "http://keycloak.swiftdrop-identity.svc.cluster.local:8080" | quote }}
   JAVA_TOOL_OPTIONS: {{ .Values.accounts.config.javaToolOptions | quote }}
+  {{- include "swiftdrop.grpcTlsConfig" . | nindent 2 }}
 {{- end }}
 
 {{- if .Values.pricing.enabled }}
@@ -66,6 +71,7 @@ data:
   JWT_AUDIENCE: {{ .Values.pricing.config.jwtAudience | quote }}
   SPRING_MAIN_SOURCES: "com.swiftdrop.security.jwt.SwiftDropSecurityConfiguration"
   JAVA_TOOL_OPTIONS: {{ .Values.pricing.config.javaToolOptions | quote }}
+  {{- include "swiftdrop.grpcTlsConfig" . | nindent 2 }}
 {{- end }}
 
 {{- if .Values.delivery.enabled }}
@@ -87,11 +93,16 @@ data:
   JWT_AUDIENCE: {{ .Values.delivery.config.jwtAudience | quote }}
   PRICING_GRPC_HOST: {{ .Values.delivery.config.pricingGrpcHost | quote }}
   PRICING_GRPC_PORT: {{ .Values.delivery.config.pricingGrpcPort | quote }}
+  ACCOUNTS_GRPC_HOST: {{ .Values.delivery.config.accountsGrpcHost | default "accounts-service.swiftdrop-apps.svc.cluster.local" | quote }}
+  ACCOUNTS_GRPC_PORT: {{ .Values.delivery.config.accountsGrpcPort | default 9081 | quote }}
+  ACCOUNTS_GRPC_DEADLINE_MS: {{ .Values.delivery.config.accountsGrpcDeadlineMs | default "10000" | quote }}
+  DISPATCHER_COURIER_MAX_CAPACITY: {{ .Values.delivery.config.courierMaxCapacity | default "5" | quote }}
   SWIFTDROP_STORAGE_ENABLED: {{ .Values.delivery.config.storageEnabled | quote }}
   S3_ENDPOINT: {{ .Values.delivery.config.s3Endpoint | quote }}
   SWIFTDROP_STORAGE_BUCKET: {{ .Values.delivery.config.storageBucket | quote }}
   SWIFTDROP_STORAGE_REGION: {{ .Values.delivery.config.storageRegion | quote }}
   JAVA_TOOL_OPTIONS: {{ .Values.delivery.config.javaToolOptions | quote }}
+  {{- include "swiftdrop.grpcTlsConfig" . | nindent 2 }}
 {{- end }}
 
 {{- if .Values.communications.enabled }}
@@ -112,7 +123,13 @@ data:
   DELIVERY_GRPC_PORT: {{ .Values.communications.config.deliveryGrpcPort | quote }}
   SPRING_MAIL_HOST: {{ .Values.communications.config.mailHost | quote }}
   SPRING_MAIL_PORT: {{ .Values.communications.config.mailPort | quote }}
+  KAFKA_BOOTSTRAP_SERVERS: {{ .Values.communications.config.kafkaBootstrapServers | default "kafka.swiftdrop-messaging.svc.cluster.local:29092" | quote }}
+  KEYCLOAK_ISSUER_URI: {{ .Values.communications.config.keycloakIssuerUri | default .Values.accounts.config.keycloakIssuerUri | quote }}
+  KEYCLOAK_JWKS_URI: {{ .Values.communications.config.keycloakJwksUri | default .Values.accounts.config.keycloakJwksUri | quote }}
+  JWT_AUDIENCE: {{ .Values.communications.config.jwtAudience | default "swiftdrop-api" | quote }}
+  NOTIFICATION_EMAIL_FROM: {{ .Values.communications.config.notificationEmailFrom | default "notifications@swiftdrop.com" | quote }}
   JAVA_TOOL_OPTIONS: {{ .Values.communications.config.javaToolOptions | quote }}
+  {{- include "swiftdrop.grpcTlsConfig" . | nindent 2 }}
 {{- end }}
 
 {{- if .Values.graphql.enabled }}
@@ -135,7 +152,10 @@ data:
   {{- if .Values.graphql.config.deliveryGrpcTarget }}
   SWIFTDROP_GRPC_DELIVERY_TARGET: {{ .Values.graphql.config.deliveryGrpcTarget | quote }}
   {{- end }}
+  SWIFTDROP_GRPC_DEADLINE_MS: {{ .Values.graphql.config.grpcDeadlineMs | default "10000" | quote }}
+  DISPATCHER_COURIER_MAX_CAPACITY: {{ .Values.graphql.config.courierMaxCapacity | default "5" | quote }}
   JAVA_TOOL_OPTIONS: {{ .Values.graphql.config.javaToolOptions | quote }}
+  {{- include "swiftdrop.grpcTlsConfig" . | nindent 2 }}
 {{- end }}
 
 {{- if .Values.keycloak.enabled }}
@@ -181,8 +201,12 @@ data:
       {{- $postLogout := index $attrs "post.logout.redirect.uris" | default "" }}
       {{- range $orig := $extraOrigins }}
         {{- $cb := printf "%s/auth/callback" $orig }}
+        {{- $sso := printf "%s/silent-check-sso.html" $orig }}
         {{- if not (has $cb $redirects) }}
           {{- $redirects = append $redirects $cb }}
+        {{- end }}
+        {{- if not (has $sso $redirects) }}
+          {{- $redirects = append $redirects $sso }}
         {{- end }}
         {{- if not (has $orig $origins) }}
           {{- $origins = append $origins $orig }}
@@ -197,6 +221,9 @@ data:
       {{- $_ := set $client "attributes" $attrs }}
     {{- end }}
   {{- end }}
+{{- end }}
+{{- if and $realm.smtpServer (eq $realm.smtpServer.host "mailpit") }}
+  {{- $_ := set $realm.smtpServer "host" (printf "mailpit.%s.svc.%s" .Values.namespaces.messaging .Values.global.clusterDomain) }}
 {{- end }}
 {{- $realm | toPrettyJson | nindent 4 }}
 {{- end }}

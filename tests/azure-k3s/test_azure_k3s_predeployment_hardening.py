@@ -232,7 +232,9 @@ class TestAzureK3sPredeploymentHardening(unittest.TestCase):
             "delivery-db-secret",
             "communications-db-secret",
             "swiftdrop-internal-client-secret",
+            "accounts-idp-admin-secret",
             "communications-webhook-key",
+            "swiftdrop-grpc-tls",
             "keycloak-admin-secret",
             "keycloak-db-secret",
             "swiftdrop-google-oidc-secret",
@@ -242,6 +244,26 @@ class TestAzureK3sPredeploymentHardening(unittest.TestCase):
             self.assertIn(required_secret, content)
         for expected_user in ["accounts_app", "pricing_app", "delivery_app", "communications_app", "keycloak"]:
             self.assertIn(expected_user, content)
+
+    def test_cloud_init_binds_traefik_host_ports_and_letsencrypt_script(self):
+        """Verifies cloud-init configures Traefik hostPort 443 and TLS script + 8GB SKU exist."""
+        self.assertIn("traefik-config.yaml", self.cloud_init_yaml)
+        self.assertIn("hostNetwork: false", self.cloud_init_yaml)
+        self.assertNotIn("hostNetwork: true", self.cloud_init_yaml)
+        self.assertIn("port: 8000", self.cloud_init_yaml)
+        self.assertIn("hostPort: 80", self.cloud_init_yaml)
+        self.assertIn("port: 8443", self.cloud_init_yaml)
+        self.assertIn("hostPort: 443", self.cloud_init_yaml)
+        self.assertIn("maxSurge: 0", self.cloud_init_yaml)
+        tls_script = SCRIPTS_DIR / "issue-letsencrypt-cert.sh"
+        self.assertTrue(tls_script.is_file())
+        self.assertTrue(os.access(tls_script, os.X_OK))
+        tls_content = tls_script.read_text(encoding="utf-8")
+        self.assertIn("for ns in swiftdrop-apps swiftdrop-identity", tls_content)
+        self.assertIn("kind: Certificate", tls_content)
+        self.assertIn('kubectl wait --for=condition=Ready certificate/swiftdrop-tls-cert -n "${ns}"', tls_content)
+        self.assertNotIn("base64 -d", tls_content)
+        self.assertIn("Standard_B2s_v2", self.gate_policy.get("approved_parameters", {}).get("approved_vm_skus", []))
 
 
 if __name__ == "__main__":

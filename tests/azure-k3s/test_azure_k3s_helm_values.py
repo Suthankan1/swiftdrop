@@ -309,8 +309,35 @@ class TestAzureK3sHelmValues(unittest.TestCase):
         fe_client = next(c for c in realm["clients"] if c["clientId"] == "swiftdrop-frontend")
 
         self.assertIn("https://20.1.2.3.sslip.io/auth/callback", fe_client["redirectUris"])
+        self.assertIn("https://20.1.2.3.sslip.io/silent-check-sso.html", fe_client["redirectUris"])
         self.assertIn("https://20.1.2.3.sslip.io", fe_client["webOrigins"])
         self.assertIn("https://20.1.2.3.sslip.io/*", fe_client["attributes"]["post.logout.redirect.uris"])
+
+    def test_azure_values_enable_internal_grpc_tls(self):
+        """Verifies Azure K3s values enable internal gRPC TLS and mount secret on gRPC services."""
+        self.assertTrue(self.swiftdrop_cfg.get("grpcTls", {}).get("enabled"))
+        chart_dir = HELM_ROOT / "swiftdrop"
+        base_values = chart_dir / "values.yaml"
+        proc = subprocess.run(
+            [
+                "helm", "template", "swiftdrop", str(chart_dir),
+                "-f", str(base_values),
+                "-f", str(self.swiftdrop_values_file),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        docs = [d for d in yaml.safe_load_all(proc.stdout) if d is not None]
+        deps = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Deployment"}
+        for name in ["accounts-service", "pricing-service", "delivery-service", "communications-service", "graphql-query-service"]:
+            pod_spec = deps[name]["spec"]["template"]["spec"]
+            self.assertEqual(pod_spec["securityContext"].get("fsGroup"), 10001, f"{name} missing fsGroup 10001")
+            mounts = pod_spec["containers"][0].get("volumeMounts", [])
+            self.assertTrue(any(m.get("mountPath") == "/etc/swiftdrop/grpc-tls" for m in mounts), f"{name} missing gRPC TLS mount")
+            volumes = {v["name"]: v for v in pod_spec.get("volumes", [])}
+            self.assertIn("grpc-tls", volumes, f"{name} missing grpc-tls volume")
+            self.assertEqual(volumes["grpc-tls"]["secret"]["defaultMode"], 0o440, f"{name} grpc-tls defaultMode must be 0440")
 
 
 if __name__ == "__main__":

@@ -95,3 +95,42 @@ imagePullSecrets:
 {{- end }}
 {{- end }}
 
+{{/*
+Render internal gRPC TLS environment entries for ConfigMaps when grpcTls.enabled is true.
+Usage: {{- include "swiftdrop.grpcTlsConfig" . | nindent 2 }}
+*/}}
+{{- define "swiftdrop.grpcTlsConfig" -}}
+{{- if and .Values.grpcTls .Values.grpcTls.enabled }}
+{{- $mount := .Values.grpcTls.mountPath | default "/etc/swiftdrop/grpc-tls" }}
+SWIFTDROP_GRPC_TLS_ENABLED: "true"
+SWIFTDROP_GRPC_TLS_CERT: {{ printf "%s/server.crt" $mount | quote }}
+SWIFTDROP_GRPC_TLS_KEY: {{ printf "%s/server.key" $mount | quote }}
+SWIFTDROP_GRPC_TLS_CA: {{ printf "%s/ca.crt" $mount | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+Render internal gRPC TLS volumeMount when grpcTls.enabled is true.
+Usage: {{- include "swiftdrop.grpcTlsVolumeMount" . | nindent 12 }}
+*/}}
+{{- define "swiftdrop.grpcTlsVolumeMount" -}}
+{{- if and .Values.grpcTls .Values.grpcTls.enabled }}
+- name: grpc-tls
+  mountPath: {{ .Values.grpcTls.mountPath | default "/etc/swiftdrop/grpc-tls" | quote }}
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{/*
+Render internal gRPC TLS volume definition when grpcTls.enabled is true.
+Usage: {{- include "swiftdrop.grpcTlsVolume" . | nindent 8 }}
+*/}}
+{{- define "swiftdrop.grpcTlsVolume" -}}
+{{- if and .Values.grpcTls .Values.grpcTls.enabled }}
+- name: grpc-tls
+  secret:
+    secretName: {{ .Values.grpcTls.secretName | default "swiftdrop-grpc-tls" | quote }}
+    defaultMode: 0440
+{{- end }}
+{{- end }}
+

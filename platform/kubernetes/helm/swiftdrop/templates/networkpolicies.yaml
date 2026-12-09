@@ -82,6 +82,10 @@ spec:
           port: 8084
         - protocol: TCP
           port: 8085
+        {{- if .Values.aiAssistant.enabled }}
+        - protocol: TCP
+          port: 8086
+        {{- end }}
 
 ---
 # 4. Ingress Controller (Traefik) -> Frontend SPA & API Gateway
@@ -111,6 +115,33 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+
+---
+# 4b. Ingress Controller (Traefik) -> cert-manager HTTP-01 Solver Pods in swiftdrop-apps
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-http01-solver-apps
+  namespace: {{ .Values.namespaces.apps }}
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8089
 
 ---
 # 5. API Gateway Ingress & Egress Rules
@@ -439,6 +470,17 @@ spec:
       ports:
         - protocol: TCP
           port: 9082
+    # GraphQL -> Keycloak JWKS in swiftdrop-identity
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.identity }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
     # Communications -> business-postgres in swiftdrop-data
     - to:
         - namespaceSelector:
@@ -457,6 +499,31 @@ spec:
           port: 29092
         - protocol: TCP
           port: 1025
+    # Communications -> Keycloak JWKS in swiftdrop-identity
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.identity }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- if and .Values.communications.webhooks .Values.communications.webhooks.allowExternalHttps }}
+    # Communications -> Public HTTPS webhook endpoints (private CIDRs remain blocked)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
 
 ---
 # 10. GraphQL Query API Policies (Read-Only Composite Gate)
@@ -500,6 +567,17 @@ spec:
       ports:
         - protocol: TCP
           port: 9082
+    # GraphQL -> Keycloak JWKS in swiftdrop-identity
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.identity }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
 
 {{- if .Values.aiAssistant.enabled }}
 ---
@@ -663,6 +741,57 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+    # Keycloak -> Mailpit SMTP in swiftdrop-messaging
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.messaging }}
+      ports:
+        - protocol: TCP
+          port: 1025
+    {{- if and .Values.keycloak.network .Values.keycloak.network.allowExternalHttps }}
+    # Keycloak -> Optional external OIDC/SMTP endpoints (private CIDRs remain blocked)
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 587
+    {{- end }}
+
+---
+# 13b. Ingress Controller (Traefik) -> cert-manager HTTP-01 Solver Pods in swiftdrop-identity
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-http01-solver-identity
+  namespace: {{ .Values.namespaces.identity }}
+  labels:
+    {{- include "swiftdrop.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8089
 
 # ------------------------------------------------------------------------------
 # C. Data & Messaging Namespace Cross-Boundary Isolation Policies
