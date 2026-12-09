@@ -202,6 +202,7 @@ spec:
       {{- include "swiftdrop.imagePullSecrets" . | nindent 6 }}
       securityContext:
         runAsNonRoot: true
+        fsGroup: {{ .Values.accounts.securityContext.runAsGroup | default 10001 }}
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -312,6 +313,7 @@ spec:
       {{- include "swiftdrop.imagePullSecrets" . | nindent 6 }}
       securityContext:
         runAsNonRoot: true
+        fsGroup: {{ .Values.pricing.securityContext.runAsGroup | default 10001 }}
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -410,6 +412,7 @@ spec:
       {{- include "swiftdrop.imagePullSecrets" . | nindent 6 }}
       securityContext:
         runAsNonRoot: true
+        fsGroup: {{ .Values.delivery.securityContext.runAsGroup | default 10001 }}
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -523,6 +526,7 @@ spec:
       {{- include "swiftdrop.imagePullSecrets" . | nindent 6 }}
       securityContext:
         runAsNonRoot: true
+        fsGroup: {{ .Values.communications.securityContext.runAsGroup | default 10001 }}
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -629,6 +633,7 @@ spec:
       {{- include "swiftdrop.imagePullSecrets" . | nindent 6 }}
       securityContext:
         runAsNonRoot: true
+        fsGroup: {{ .Values.graphql.securityContext.runAsGroup | default 10001 }}
         seccompProfile:
           type: RuntimeDefault
       containers:

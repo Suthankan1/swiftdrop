@@ -116,8 +116,14 @@ class TestHelmTemplates(unittest.TestCase):
             "communications-service",
             "graphql-query-service",
         ]:
-            mounts = dep_docs[dep_name]["spec"]["template"]["spec"]["containers"][0].get("volumeMounts", [])
+            pod_spec = dep_docs[dep_name]["spec"]["template"]["spec"]
+            self.assertEqual(pod_spec["securityContext"].get("fsGroup"), 10001)
+            mounts = pod_spec["containers"][0].get("volumeMounts", [])
             self.assertTrue(any(m.get("mountPath") == "/etc/swiftdrop/grpc-tls" for m in mounts))
+            volumes = {v["name"]: v for v in pod_spec.get("volumes", [])}
+            self.assertIn("grpc-tls", volumes)
+            self.assertEqual(volumes["grpc-tls"]["secret"]["secretName"], "swiftdrop-grpc-tls")
+            self.assertEqual(volumes["grpc-tls"]["secret"]["defaultMode"], 0o440)
 
     def test_probes_configured_on_all_deployments(self):
         """Verifies that liveness and readiness probes are present on all 8 deployments."""

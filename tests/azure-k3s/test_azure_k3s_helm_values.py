@@ -331,8 +331,13 @@ class TestAzureK3sHelmValues(unittest.TestCase):
         docs = [d for d in yaml.safe_load_all(proc.stdout) if d is not None]
         deps = {d["metadata"]["name"]: d for d in docs if d.get("kind") == "Deployment"}
         for name in ["accounts-service", "pricing-service", "delivery-service", "communications-service", "graphql-query-service"]:
-            mounts = deps[name]["spec"]["template"]["spec"]["containers"][0].get("volumeMounts", [])
+            pod_spec = deps[name]["spec"]["template"]["spec"]
+            self.assertEqual(pod_spec["securityContext"].get("fsGroup"), 10001, f"{name} missing fsGroup 10001")
+            mounts = pod_spec["containers"][0].get("volumeMounts", [])
             self.assertTrue(any(m.get("mountPath") == "/etc/swiftdrop/grpc-tls" for m in mounts), f"{name} missing gRPC TLS mount")
+            volumes = {v["name"]: v for v in pod_spec.get("volumes", [])}
+            self.assertIn("grpc-tls", volumes, f"{name} missing grpc-tls volume")
+            self.assertEqual(volumes["grpc-tls"]["secret"]["defaultMode"], 0o440, f"{name} grpc-tls defaultMode must be 0440")
 
 
 if __name__ == "__main__":

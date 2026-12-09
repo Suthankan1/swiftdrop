@@ -252,6 +252,11 @@ class TestAzureK3sPredeploymentHardening(unittest.TestCase):
         tls_script = SCRIPTS_DIR / "issue-letsencrypt-cert.sh"
         self.assertTrue(tls_script.is_file())
         self.assertTrue(os.access(tls_script, os.X_OK))
+        tls_content = tls_script.read_text(encoding="utf-8")
+        self.assertIn("for ns in swiftdrop-apps swiftdrop-identity", tls_content)
+        self.assertIn("kind: Certificate", tls_content)
+        self.assertIn('kubectl wait --for=condition=Ready certificate/swiftdrop-tls-cert -n "${ns}"', tls_content)
+        self.assertNotIn("base64 -d", tls_content)
         self.assertIn("Standard_B2s_v2", self.gate_policy.get("approved_parameters", {}).get("approved_vm_skus", []))
 
 

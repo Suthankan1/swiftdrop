@@ -146,12 +146,13 @@ spec:
             ingressClassName: traefik
 EOF
 
-cat << EOF | kubectl apply -f -
+for ns in swiftdrop-apps swiftdrop-identity; do
+  cat << EOF | kubectl apply -f -
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
   name: swiftdrop-tls-cert
-  namespace: swiftdrop-apps
+  namespace: ${ns}
 spec:
   secretName: swiftdrop-tls-cert
   issuerRef:
@@ -161,16 +162,8 @@ spec:
     - ${HOST}
 EOF
 
-echo "Waiting for Let's Encrypt certificate 'swiftdrop-tls-cert' to become Ready..."
-kubectl wait --for=condition=Ready certificate/swiftdrop-tls-cert -n swiftdrop-apps --timeout=240s
+  echo "Waiting for Let's Encrypt certificate 'swiftdrop-tls-cert' in '${ns}' to become Ready..."
+  kubectl wait --for=condition=Ready certificate/swiftdrop-tls-cert -n "${ns}" --timeout=240s
+done
 
-kubectl get secret swiftdrop-tls-cert -n swiftdrop-apps -o jsonpath='{.data.tls\.crt}' | base64 -d > "${TMP_DIR}/tls.crt"
-kubectl get secret swiftdrop-tls-cert -n swiftdrop-apps -o jsonpath='{.data.tls\.key}' | base64 -d > "${TMP_DIR}/tls.key"
-
-kubectl create secret tls swiftdrop-tls-cert \
-  --namespace swiftdrop-identity \
-  --cert="${TMP_DIR}/tls.crt" \
-  --key="${TMP_DIR}/tls.key" \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-
-echo "✓ Let's Encrypt TLS secret 'swiftdrop-tls-cert' provisioned in swiftdrop-apps and swiftdrop-identity."
+echo "✓ cert-manager Certificates provisioned and Ready in swiftdrop-apps and swiftdrop-identity (auto-renewal enabled)."
