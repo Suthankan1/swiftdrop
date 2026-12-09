@@ -231,6 +231,18 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.accounts.secretRefs.dbSecretName }}
                   key: {{ .Values.accounts.secretRefs.dbPasswordKey }}
+            - name: SWIFTDROP_KEYCLOAK_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.accounts.secretRefs.idpAdminSecretName | default "accounts-idp-admin-secret" }}
+                  key: {{ .Values.accounts.secretRefs.idpAdminUsernameKey | default "username" }}
+                  optional: true
+            - name: SWIFTDROP_KEYCLOAK_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.accounts.secretRefs.idpAdminSecretName | default "accounts-idp-admin-secret" }}
+                  key: {{ .Values.accounts.secretRefs.idpAdminPasswordKey | default "password" }}
+                  optional: true
           lifecycle:
             preStop:
               exec:
@@ -264,9 +276,11 @@ spec:
           volumeMounts:
             - name: tmp-volume
               mountPath: /tmp
+            {{- include "swiftdrop.grpcTlsVolumeMount" . | nindent 12 }}
       volumes:
         - name: tmp-volume
           emptyDir: {}
+        {{- include "swiftdrop.grpcTlsVolume" . | nindent 8 }}
 {{- end }}
 
 {{- if .Values.pricing.enabled }}
@@ -360,9 +374,11 @@ spec:
           volumeMounts:
             - name: tmp-volume
               mountPath: /tmp
+            {{- include "swiftdrop.grpcTlsVolumeMount" . | nindent 12 }}
       volumes:
         - name: tmp-volume
           emptyDir: {}
+        {{- include "swiftdrop.grpcTlsVolume" . | nindent 8 }}
 {{- end }}
 
 {{- if .Values.delivery.enabled }}
@@ -471,9 +487,11 @@ spec:
           volumeMounts:
             - name: tmp-volume
               mountPath: /tmp
+            {{- include "swiftdrop.grpcTlsVolumeMount" . | nindent 12 }}
       volumes:
         - name: tmp-volume
           emptyDir: {}
+        {{- include "swiftdrop.grpcTlsVolume" . | nindent 8 }}
 {{- end }}
 
 {{- if .Values.communications.enabled }}
@@ -536,6 +554,12 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.communications.secretRefs.webhookKeySecretName }}
                   key: {{ .Values.communications.secretRefs.webhookKeyKey }}
+            - name: SWIFTDROP_COMMUNICATIONS_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.communications.secretRefs.internalClientSecretName | default "swiftdrop-internal-client-secret" }}
+                  key: {{ .Values.communications.secretRefs.communicationsClientSecretKey | default "communications-client-secret" }}
+                  optional: true
           lifecycle:
             preStop:
               exec:
@@ -569,9 +593,11 @@ spec:
           volumeMounts:
             - name: tmp-volume
               mountPath: /tmp
+            {{- include "swiftdrop.grpcTlsVolumeMount" . | nindent 12 }}
       volumes:
         - name: tmp-volume
           emptyDir: {}
+        {{- include "swiftdrop.grpcTlsVolume" . | nindent 8 }}
 {{- end }}
 
 {{- if .Values.graphql.enabled }}
@@ -618,6 +644,13 @@ spec:
           envFrom:
             - configMapRef:
                 name: swiftdrop-graphql-config
+          env:
+            - name: SWIFTDROP_GRAPHQL_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.graphql.secretRefs.internalClientSecretName | default "swiftdrop-internal-client-secret" }}
+                  key: {{ .Values.graphql.secretRefs.graphqlClientSecretKey | default "graphql-client-secret" }}
+                  optional: true
           lifecycle:
             preStop:
               exec:
@@ -651,9 +684,11 @@ spec:
           volumeMounts:
             - name: tmp-volume
               mountPath: /tmp
+            {{- include "swiftdrop.grpcTlsVolumeMount" . | nindent 12 }}
       volumes:
         - name: tmp-volume
           emptyDir: {}
+        {{- include "swiftdrop.grpcTlsVolume" . | nindent 8 }}
 {{- end }}
 
 {{- if .Values.keycloak.enabled }}
@@ -743,6 +778,18 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.keycloak.secretRefs.internalClientSecretName }}
                   key: {{ .Values.keycloak.secretRefs.deliveryClientSecretKey }}
+            - name: COMMUNICATIONS_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.keycloak.secretRefs.internalClientSecretName }}
+                  key: {{ .Values.keycloak.secretRefs.communicationsClientSecretKey | default "communications-client-secret" }}
+                  optional: true
+            - name: GRAPHQL_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.keycloak.secretRefs.internalClientSecretName }}
+                  key: {{ .Values.keycloak.secretRefs.graphqlClientSecretKey | default "graphql-client-secret" }}
+                  optional: true
             - name: SMTP_HOST
               valueFrom:
                 secretKeyRef:

@@ -14,6 +14,7 @@ All pricing reflects official Microsoft Azure retail pay-as-you-go rates in the 
 | Category | Component & Specification | Unit Rate | Billing Basis | Notes |
 |---|---|---|---|---|
 | **Virtual Machine** | `Standard_B4ms` (4 vCPU, 16 GiB RAM) | $0.166 / hour | Metered by second | Burstable compute with credit accumulation |
+| **Virtual Machine (8 GiB Demo)** | `Standard_B2s_v2` (2 vCPU, 8 GiB RAM) | ~$0.090 / hour (~$65.41/mo) | Metered by second | Bounded 8 GiB demo profile without monitoring stack |
 | **Virtual Machine (Alt)** | `Standard_D4s_v5` (4 vCPU, 16 GiB RAM) | $0.192 / hour | Metered by second | Non-burstable dedicated compute |
 | **OS Managed Disk** | 30 GB `StandardSSD_LRS` (E4 Tier) | $1.54 / month | Flat monthly allocation | Persists while VM is allocated |
 | **Data Managed Disk** | 32 GB `StandardSSD_LRS` (E4 Tier) | $1.54 / month | Flat monthly allocation | Retained across VM deallocations |

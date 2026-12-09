@@ -76,8 +76,8 @@ variable "location" {
   description = "Azure region for deployment. Selected based on quota, student offer availability, and pricing."
 
   validation {
-    condition     = contains(["westeurope", "northeurope", "eastus", "eastus2", "centralus", "uksouth"], var.location)
-    error_message = "Location must be an approved evaluation Azure region (westeurope, northeurope, eastus, eastus2, centralus, uksouth)."
+    condition     = contains(["westeurope", "northeurope", "centralindia", "eastus", "eastus2", "centralus", "uksouth"], var.location)
+    error_message = "Location must be an evaluated academic demonstration Azure region (westeurope, northeurope, centralindia, eastus, eastus2, centralus, uksouth)."
   }
 }
 
@@ -151,8 +151,8 @@ variable "vm_size" {
   description = "Azure VM SKU sized to accommodate all 8 SwiftDrop apps, 5 DBs, Kafka, MinIO, and Traefik."
 
   validation {
-    condition     = contains(["Standard_B4ms", "Standard_D4s_v5", "Standard_B2ms", "Standard_D2s_v5"], var.vm_size)
-    error_message = "VM size must be an evaluated academic demonstration SKU: Standard_B4ms, Standard_D4s_v5, Standard_B2ms, or Standard_D2s_v5."
+    condition     = contains(["Standard_B4ms", "Standard_D4s_v5", "Standard_B2s_v2", "Standard_B2as_v2", "Standard_B2ms", "Standard_D2s_v5"], var.vm_size)
+    error_message = "VM size must be an evaluated academic demonstration SKU: Standard_B4ms, Standard_D4s_v5, Standard_B2s_v2, Standard_B2as_v2, Standard_B2ms, or Standard_D2s_v5."
   }
 }
 
