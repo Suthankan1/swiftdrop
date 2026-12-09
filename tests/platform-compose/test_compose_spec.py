@@ -304,6 +304,20 @@ class TestComposeRuntimeSpec(unittest.TestCase):
         for svc in ("accounts-service", "pricing-service", "delivery-service", "communications-service", "graphql-query-service"):
             self.assertIn(svc, status_text)
 
+    def test_distroless_minio_avoids_in_container_wget_healthcheck(self):
+        """Distroless cleanstart/minio:latest has no shell/wget, so minio-init polls HTTP readiness."""
+        deps_file = REPO_ROOT / "platform" / "dependencies" / "docker-compose.dependencies.yml"
+        deps_data = yaml.safe_load(deps_file.read_text(encoding="utf-8"))
+        services = deps_data["services"]
+        minio = services["minio"]
+        self.assertEqual(minio["image"], "cleanstart/minio:latest")
+        self.assertNotIn("healthcheck", minio)
+
+        minio_init = services["minio-init"]
+        self.assertEqual(minio_init["depends_on"]["minio"]["condition"], "service_started")
+        entrypoint_script = " ".join(minio_init["entrypoint"])
+        self.assertIn("/minio/health/live", entrypoint_script)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -106,12 +106,8 @@ services:
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - swiftdrop-minio-data:/data
-    healthcheck:
-      test: ["CMD", "/usr/bin/wget", "-q", "-O", "-", "http://127.0.0.1:9000/minio/health/live"]
-      interval: 5s
-      timeout: 5s
-      retries: 12
-      start_period: 5s
+    # cleanstart/minio:latest is distroless (contains only /usr/bin/minio, no wget/curl/sh),
+    # so readiness is probed externally via HTTP in minio-init and lifecycle scripts.
     restart: unless-stopped
     networks:
       - dependencies-net
@@ -122,7 +118,7 @@ services:
     container_name: ${MINIO_INIT_CONTAINER_NAME:-swiftdrop-minio-init}
     depends_on:
       minio:
-        condition: service_healthy
+        condition: service_started
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-swiftdrop_storage_admin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_dev_password}
@@ -131,6 +127,15 @@ services:
       - /bin/sh
       - -c
       - |
+        retries=30
+        until curl -sf "http://minio:9000/minio/health/live" >/dev/null 2>&1; do
+          retries=$$((retries - 1))
+          if [ "$$retries" -le 0 ]; then
+            echo "ERROR: MinIO did not become live within timeout." >&2
+            exit 1
+          fi
+          sleep 1
+        done
         code=$$(curl -s -o /dev/null -w '%{http_code}' --aws-sigv4 'aws:amz:us-east-1:s3' \
           --user "$$MINIO_ROOT_USER:$$MINIO_ROOT_PASSWORD" -X PUT "http://minio:9000/$$SWIFTDROP_STORAGE_BUCKET")
         echo "Bucket $$SWIFTDROP_STORAGE_BUCKET: HTTP $$code"
