@@ -23,13 +23,13 @@ write_files:
     permissions: "0755"
     owner: root:root
     content: |
-${indent(6, storage_mount_script)}
+      ${indent(6, storage_mount_script)}
 
   - path: /etc/rancher/k3s/config.yaml
     permissions: "0640"
     owner: root:root
     content: |
-${indent(6, k3s_config)}
+      ${indent(6, k3s_config)}
 
   - path: /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
     permissions: "0644"

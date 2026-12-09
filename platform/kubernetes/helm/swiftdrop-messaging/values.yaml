@@ -41,6 +41,10 @@ minio:
     repository: cleanstart/minio
     tag: latest
     pullPolicy: IfNotPresent
+  initImage:
+    repository: busybox
+    tag: "1.36"
+    pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     apiPort: 9000

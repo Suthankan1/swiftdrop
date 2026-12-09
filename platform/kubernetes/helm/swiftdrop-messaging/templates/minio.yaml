@@ -43,12 +43,13 @@ spec:
       terminationGracePeriodSeconds: 30
       initContainers:
         - name: init-bucket
-          image: "{{ .Values.minio.image.repository }}:{{ .Values.minio.image.tag }}"
-          imagePullPolicy: {{ .Values.minio.image.pullPolicy }}
+          {{- $initImg := .Values.minio.initImage | default dict }}
+          image: "{{ $initImg.repository | default "busybox" }}:{{ $initImg.tag | default "1.36" }}"
+          imagePullPolicy: {{ $initImg.pullPolicy | default "IfNotPresent" }}
           command:
             - /bin/sh
             - -c
-            - mkdir -p /data/swiftdrop-pod
+            - mkdir -p /data/swiftdrop-pod && chown -R 65532:65532 /data && chmod 0750 /data /data/swiftdrop-pod
           volumeMounts:
             - name: data
               mountPath: /data
