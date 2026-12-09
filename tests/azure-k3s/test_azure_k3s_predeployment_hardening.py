@@ -265,6 +265,39 @@ class TestAzureK3sPredeploymentHardening(unittest.TestCase):
         self.assertNotIn("base64 -d", tls_content)
         self.assertIn("Standard_B2s_v2", self.gate_policy.get("approved_parameters", {}).get("approved_vm_skus", []))
 
+    def test_cloud_init_template_indents_embedded_files_into_valid_yaml(self):
+        """Verifies cloud-init.yaml.tftpl indents line 1 of embedded templates so YAML parses cleanly."""
+        self.assertIn("      ${indent(6, storage_mount_script)}", self.cloud_init_yaml)
+        self.assertIn("      ${indent(6, k3s_config)}", self.cloud_init_yaml)
+
+        def tf_indent(spaces: int, text: str) -> str:
+            return text.replace("\n", "\n" + (" " * spaces))
+
+        mock_storage = "#!/usr/bin/env bash\nset -euo pipefail\necho ok"
+        mock_k3s = "write-kubeconfig-mode: \"0640\"\nnode-name: \"swiftdrop-azure-01\""
+        rendered = self.cloud_init_yaml
+        rendered = rendered.replace("${indent(6, storage_mount_script)}", tf_indent(6, mock_storage))
+        rendered = rendered.replace("${indent(6, k3s_config)}", tf_indent(6, mock_k3s))
+        rendered = rendered.replace("%{ for cidr in allowed_ssh_cidrs ~}\n", "")
+        rendered = rendered.replace("%{ endfor ~}\n", "")
+        rendered = rendered.replace("${cidr}", "203.0.113.10/32")
+        rendered = rendered.replace("%{ if enable_http ~}\n", "")
+        rendered = rendered.replace("%{ endif ~}\n", "")
+        rendered = rendered.replace("${k3s_version}", "v1.31.2+k3s1")
+
+        parsed = yaml.safe_load(rendered)
+        self.assertIsInstance(parsed, dict)
+        write_paths = [entry["path"] for entry in parsed.get("write_files", [])]
+        self.assertEqual(
+            write_paths,
+            [
+                "/usr/local/bin/swiftdrop-storage-mount.sh",
+                "/etc/rancher/k3s/config.yaml",
+                "/var/lib/rancher/k3s/server/manifests/traefik-config.yaml",
+                "/usr/local/bin/swiftdrop-bootstrap.sh",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

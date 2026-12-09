@@ -87,6 +87,12 @@ class TestPersistentWorkloads(unittest.TestCase):
 
         # MinIO checks
         minio_ss = next(s for s in statefulsets if s["metadata"]["name"] == "minio")
+        minio_init = minio_ss["spec"]["template"]["spec"]["initContainers"][0]
+        self.assertEqual(minio_init["name"], "init-bucket")
+        self.assertEqual(minio_init["image"], "busybox:1.36")
+        init_cmd = " ".join(minio_init["command"])
+        self.assertIn("chown -R 65532:65532 /data", init_cmd)
+        self.assertIn("chmod 0750", init_cmd)
         minio_vct = minio_ss["spec"]["volumeClaimTemplates"][0]
         self.assertEqual(minio_vct["spec"]["storageClassName"], "local-path")
 
